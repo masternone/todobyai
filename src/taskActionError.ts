@@ -1,3 +1,5 @@
+import { ConvexError } from "convex/values";
+
 type TaskAction = "create" | "save" | "complete" | "archive" | "restore" | "delete";
 
 const outcomes: Record<TaskAction, string> = {
@@ -11,14 +13,15 @@ const outcomes: Record<TaskAction, string> = {
 
 export function taskActionError(error: unknown, action: TaskAction): string {
   if (error instanceof Error) {
-    if (
-      error.name === "AuthenticationRequiredError" ||
-      error.message === "Sign in to access Tasks."
-    ) {
+    const reason = error instanceof ConvexError ? error.data : error.message;
+    if (error.name === "AuthenticationRequiredError" || reason === "Sign in to access Tasks.") {
       return `Sign in again before you ${action} the task. Your changes are still here.`;
     }
-    if (error.message === "Title is required.") {
+    if (reason === "Title is required.") {
       return "Title is required. Enter a title and try again.";
+    }
+    if (reason === "Task not found.") {
+      return "This Task is no longer available. Refresh Tasks to see the current list.";
     }
   }
 

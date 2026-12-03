@@ -13,10 +13,16 @@ import {
   listMainViewTasksForCurrentUser,
 } from "../server/taskFunctions";
 import { runTaskCommandForCurrentUser, type TaskCommand } from "../server/taskCommands";
+import { taskBackend } from "../taskBackend";
+
+function requireLibSqlTaskBackend() {
+  if (taskBackend !== "libsql") throw new Error("The libSQL Task backend is disabled.");
+}
 
 export const loadTaskView = createServerFn({ method: "GET" })
   .validator((view: "Tasks" | "Archive") => view)
   .handler(async ({ data }) => {
+    requireLibSqlTaskBackend();
     try {
       return await loadTaskViewForCurrentUser(data);
     } catch {
@@ -29,18 +35,21 @@ export const loadTaskView = createServerFn({ method: "GET" })
 const listMainViewTasksServerFn = createServerFn({ method: "GET" })
   .validator((input: { filter: TaskFilter; sort: TaskSort; today: string }) => input)
   .handler(async ({ data }) => {
+    requireLibSqlTaskBackend();
     return listMainViewTasksForCurrentUser(data);
   });
 
 const listArchivedTasksServerFn = createServerFn({ method: "GET" })
   .validator((input: { sort: TaskSort }) => input)
   .handler(async ({ data }) => {
+    requireLibSqlTaskBackend();
     return listArchivedTasksForCurrentUser(data);
   });
 
 const runTaskCommandServerFn = createServerFn({ method: "POST" })
   .validator((input: TaskCommand) => input)
   .handler(async ({ data }) => {
+    requireLibSqlTaskBackend();
     return runTaskCommandForCurrentUser(data);
   });
 
