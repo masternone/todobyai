@@ -10,13 +10,35 @@ import {
   type TaskSort,
   type TaskState,
 } from "./domain/task";
-import { type TaskDraftFields, type TaskViewSnapshot, useTaskAppState } from "./taskAppState";
+import {
+  defaultTaskSort,
+  type TaskActions,
+  type TaskDraftFields,
+  type TaskViewName,
+  type TaskViewSnapshot,
+  useTaskAppState,
+} from "./taskAppState";
 import { useAppAuth } from "./auth";
 import { taskActionError } from "./taskActionError";
 
-type TaskSurfaceView = "Tasks" | "Archive";
-type TaskListSection = { title: string; tasks: Task[]; emptyText: string };
+type TaskListItem = Omit<Task, "ownerUserId">;
+export type TaskViewList = {
+  tasks: TaskListItem[];
+  isLoading: boolean;
+  hasLoaded: boolean;
+  loadMore?: { run: () => void; pending: boolean };
+};
+const emptyListText: Record<TaskState, string> = {
+  Active: "No active tasks match this filter.",
+  Completed: "No completed tasks match this filter.",
+  Archived: "No archived tasks yet.",
+};
 type DeleteConfirmation = { id: string; title: string } | null;
+type TaskRowActions = {
+  onDelete: (task: TaskListItem) => void;
+  onMove: (taskId: string, state: TaskState) => Promise<void>;
+  onUpdate: (taskId: string, input: TaskDraftFields) => Promise<void>;
+};
 
 const emptyDraft: TaskDraftFields = { title: "", note: "", dueDate: "" };
 const filters: TaskFilter[] = ["All", "Past Due", "Due Today"];
@@ -37,10 +59,7 @@ function buttonClass(active = false): string {
   return cx(buttonShape, active ? activeButton : inactiveButton);
 }
 
-export function TaskSurface(props: {
-  view: TaskSurfaceView;
-  initialTasks: TaskViewSnapshot | null;
-}) {
+export function TaskSurface(props: { view: TaskViewName; initialTasks: TaskViewSnapshot | null }) {
   const { userId } = useAppAuth();
   return (
     <TaskSurfaceForUser
@@ -55,10 +74,42 @@ function TaskSurfaceForUser({
   view,
   initialTasks,
 }: {
-  view: TaskSurfaceView;
+  view: TaskViewName;
   initialTasks: TaskViewSnapshot | null;
 }) {
-  const workflow = useTaskSurfaceWorkflow(view, initialTasks);
+  const controls = useTaskViewControls(view);
+  const data = useLibSqlTaskView(controls, initialTasks);
+  return <TaskView controls={controls} {...data} />;
+}
+
+export function useTaskViewControls(view: TaskViewName) {
+  const [filter, setFilter] = useState<TaskFilter>("All");
+  const [sort, setSort] = useState<TaskSort>(() => defaultTaskSort(view));
+  const [showCompleted, setShowCompleted] = useState(false);
+  return { view, filter, setFilter, sort, setSort, showCompleted, setShowCompleted };
+}
+
+export type TaskViewControls = ReturnType<typeof useTaskViewControls>;
+
+export function TaskView({
+  controls,
+  actions,
+  lists,
+  isLoading,
+  error,
+  onRetry,
+  today,
+}: {
+  controls: TaskViewControls;
+  actions?: TaskActions;
+  lists: Partial<Record<TaskState, TaskViewList>>;
+  isLoading: boolean;
+  error?: string;
+  onRetry: () => void;
+  today: string;
+}) {
+  const composer = useTaskComposer();
+  const { view, showCompleted } = controls;
   const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -66,7 +117,7 @@ function TaskSurfaceForUser({
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
 
   async function confirmDelete() {
-    if (!deleteConfirmation || deleting) {
+    if (!actions || !deleteConfirmation || deleting) {
       return;
     }
 
@@ -74,7 +125,7 @@ function TaskSurfaceForUser({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await workflow.actions.deleteTask(taskId);
+      await actions.deleteTask(taskId);
       setDeleteConfirmation(null);
       window.requestAnimationFrame(() => {
         const target = deleteReturnFocusRef.current;
@@ -87,55 +138,55 @@ function TaskSurfaceForUser({
     }
   }
 
+  const sections: TaskState[] =
+    view === "Archive" ? ["Archived"] : showCompleted ? ["Active", "Completed"] : ["Active"];
+
   return (
     <>
       <TaskSurfaceHeader title={view} headingRef={headingRef} />
-      {workflow.composer.open ? (
+      {composer.open && actions ? (
         <TaskComposerDialog
-          draft={workflow.composer.draft}
-          onAdd={workflow.actions.addTask}
-          onCancel={workflow.composer.cancel}
-          onChange={workflow.composer.updateDraft}
-          onClose={workflow.composer.requestClose}
-          onCreated={workflow.composer.created}
+          draft={composer.draft}
+          onAdd={actions.addTask}
+          onCancel={composer.cancel}
+          onChange={composer.updateDraft}
+          onClose={composer.requestClose}
+          onCreated={composer.created}
         />
       ) : null}
-      <TaskSurfaceControls workflow={workflow} />
-      {workflow.queryErrorMessage ? (
-        <div className="py-4">
-          <p className="text-danger" role="alert">
-            {workflow.queryErrorMessage}
-          </p>
-          <button
-            className={cx(buttonClass(false), "mt-2")}
-            disabled={workflow.isLoading}
-            onClick={() => void workflow.refresh()}
-            type="button"
-          >
-            Refresh Tasks
-          </button>
-        </div>
-      ) : null}
-      {workflow.sections.map((section) => (
-        <TaskList
-          emptyText={section.emptyText}
-          isLoading={workflow.isLoading}
-          hasLoaded={workflow.hasLoaded}
-          key={section.title}
-          tasks={section.tasks}
-          title={section.title}
-          today={workflow.today}
-          onDelete={(task) => {
-            const row = document.activeElement?.closest("article");
-            const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
-            deleteReturnFocusRef.current = neighbor?.querySelector("button:not(:disabled)") ?? null;
-            setDeleteError(null);
-            setDeleteConfirmation({ id: task.id, title: task.title });
-          }}
-          onMove={workflow.actions.moveTask}
-          onUpdate={workflow.actions.updateTask}
-        />
-      ))}
+      <TaskSurfaceControls
+        controls={controls}
+        addDisabled={isLoading || !actions}
+        onAdd={composer.openNew}
+      />
+      {error ? <TaskReadError message={error} pending={isLoading} onRetry={onRetry} /> : null}
+      {sections.map((state) => {
+        const list = lists[state];
+        if (!list) return null;
+        return (
+          <TaskList
+            {...list}
+            emptyText={emptyListText[state]}
+            key={state}
+            title={state}
+            today={today}
+            actions={
+              actions && {
+                onDelete: (task) => {
+                  const row = document.activeElement?.closest("article");
+                  const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                  deleteReturnFocusRef.current =
+                    neighbor?.querySelector("button:not(:disabled)") ?? null;
+                  setDeleteError(null);
+                  setDeleteConfirmation({ id: task.id, title: task.title });
+                },
+                onMove: actions.moveTask,
+                onUpdate: actions.updateTask,
+              }
+            }
+          />
+        );
+      })}
       <ConfirmationDialog
         cancelLabel="Keep Task"
         confirmLabel="Delete Task"
@@ -153,15 +204,10 @@ function TaskSurfaceForUser({
   );
 }
 
-function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSnapshot | null) {
+function useLibSqlTaskView(controls: TaskViewControls, initialTasks: TaskViewSnapshot | null) {
   const { addTask, deleteTask, listArchivedTasks, listMainViewTasks, moveTask, today, updateTask } =
     useTaskAppState();
-  const [filter, setFilter] = useState<TaskFilter>("All");
-  const [mainViewSort, setMainViewSort] = useState<TaskSort>("Newest");
-  const [archivedViewSort, setArchivedViewSort] = useState<TaskSort>("Recently Modified");
-  const [showCompleted, setShowCompleted] = useState(false);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [composerDraft, setComposerDraft] = useState<TaskDraftFields>(emptyDraft);
+  const { view, filter, sort } = controls;
   const [queryState, setQueryState] = useState<{
     archivedTasks: Task[];
     error: { message: string; afterWrite: boolean } | null;
@@ -177,7 +223,7 @@ function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSna
   });
   const requestVersion = useRef(0);
   const queryToday = filter === "All" ? "" : today;
-  const queryKey = `${view}:${filter}:${mainViewSort}:${archivedViewSort}:${queryToday}`;
+  const queryKey = `${view}:${filter}:${sort}:${queryToday}`;
   const initialQueryKey = useRef(initialTasks ? queryKey : null);
 
   async function loadCurrentTasks(options?: { cancelled?: () => boolean; afterWrite?: boolean }) {
@@ -187,11 +233,11 @@ function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSna
       const next =
         view === "Tasks"
           ? {
-              mainView: await listMainViewTasks({ filter, sort: mainViewSort, today: queryToday }),
+              mainView: await listMainViewTasks({ filter, sort, today: queryToday }),
               archivedTasks: [],
             }
           : {
-              archivedTasks: await listArchivedTasks({ sort: archivedViewSort }),
+              archivedTasks: await listArchivedTasks({ sort }),
               mainView: { activeTasks: [], completedTasks: [] },
             };
 
@@ -228,16 +274,7 @@ function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSna
       cancelled = true;
       requestVersion.current += 1;
     };
-  }, [
-    archivedViewSort,
-    filter,
-    listArchivedTasks,
-    listMainViewTasks,
-    mainViewSort,
-    queryToday,
-    queryKey,
-    view,
-  ]);
+  }, [filter, listArchivedTasks, listMainViewTasks, sort, queryToday, queryKey, view]);
 
   const refreshRef = useRef(loadCurrentTasks);
   useLayoutEffect(() => {
@@ -249,37 +286,7 @@ function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSna
     await refreshRef.current({ afterWrite: true });
   }
 
-  function resetComposer() {
-    setComposerDraft(emptyDraft);
-    setComposerOpen(false);
-  }
-
-  const sections: TaskListSection[] =
-    view === "Tasks"
-      ? [
-          {
-            title: "Active",
-            tasks: queryState.mainView.activeTasks,
-            emptyText: "No active tasks match this filter.",
-          },
-          ...(showCompleted
-            ? [
-                {
-                  title: "Completed",
-                  tasks: queryState.mainView.completedTasks,
-                  emptyText: "No completed tasks match this filter.",
-                },
-              ]
-            : []),
-        ]
-      : [
-          {
-            title: "Archived",
-            tasks: queryState.archivedTasks,
-            emptyText: "No archived tasks yet.",
-          },
-        ];
-
+  const { isLoading, hasLoaded } = queryState;
   return {
     actions: {
       addTask: (input: TaskDraftFields) => runCommand(() => addTask(input)),
@@ -289,35 +296,62 @@ function useTaskSurfaceWorkflow(view: TaskSurfaceView, initialTasks: TaskViewSna
       updateTask: (taskId: string, input: TaskDraftFields) =>
         runCommand(() => updateTask(taskId, input)),
     },
-    archivedView: {
-      sort: archivedViewSort,
-      setSort: setArchivedViewSort,
+    isLoading,
+    error: queryState.error?.message,
+    onRetry: () => void loadCurrentTasks({ afterWrite: queryState.error?.afterWrite }),
+    lists: {
+      Active: { tasks: queryState.mainView.activeTasks, isLoading, hasLoaded },
+      Completed: { tasks: queryState.mainView.completedTasks, isLoading, hasLoaded },
+      Archived: { tasks: queryState.archivedTasks, isLoading, hasLoaded },
     },
-    composer: {
-      cancel: resetComposer,
-      created: resetComposer,
-      draft: composerDraft,
-      open: composerOpen,
-      openNew: () => setComposerOpen(true),
-      requestClose: () => setComposerOpen(false),
-      updateDraft: setComposerDraft,
-    },
-    filter,
-    isLoading: queryState.isLoading,
-    hasLoaded: queryState.hasLoaded,
-    mainView: {
-      setShowCompleted,
-      setSort: setMainViewSort,
-      showCompleted,
-      sort: mainViewSort,
-    },
-    queryErrorMessage: queryState.error?.message,
-    refresh: () => loadCurrentTasks({ afterWrite: queryState.error?.afterWrite }),
-    sections,
-    setFilter,
     today,
-    view,
   };
+}
+
+function useTaskComposer() {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<TaskDraftFields>(emptyDraft);
+
+  function reset() {
+    setDraft(emptyDraft);
+    setOpen(false);
+  }
+
+  return {
+    cancel: reset,
+    created: reset,
+    draft,
+    open,
+    openNew: () => setOpen(true),
+    requestClose: () => setOpen(false),
+    updateDraft: setDraft,
+  };
+}
+
+function TaskReadError({
+  message,
+  pending = false,
+  onRetry,
+}: {
+  message: string;
+  pending?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="py-4">
+      <p className="text-danger" role="alert">
+        {message}
+      </p>
+      <button
+        className={cx(buttonClass(), "mt-2")}
+        disabled={pending}
+        onClick={onRetry}
+        type="button"
+      >
+        Refresh Tasks
+      </button>
+    </div>
+  );
 }
 
 function TaskSurfaceHeader({
@@ -356,58 +390,60 @@ function TaskSurfaceHeader({
 }
 
 function TaskSurfaceControls({
-  workflow,
+  controls,
+  addDisabled,
+  onAdd,
 }: {
-  workflow: ReturnType<typeof useTaskSurfaceWorkflow>;
+  controls: TaskViewControls;
+  addDisabled: boolean;
+  onAdd: () => void;
 }) {
-  if (workflow.view === "Archive") {
+  if (controls.view === "Archive") {
     return (
       <section
         className="my-4 mb-7 grid gap-3 md:flex md:items-end md:justify-end"
         aria-label="Archive controls"
       >
-        <TaskSortSelect
-          value={workflow.archivedView.sort}
-          onChange={workflow.archivedView.setSort}
-        />
+        <TaskSortSelect value={controls.sort} onChange={controls.setSort} />
       </section>
     );
   }
 
   return (
     <section className="task-controls" aria-label="Tasks controls">
-      <button
-        className={buttonClass(true)}
-        disabled={workflow.isLoading}
-        onClick={workflow.composer.openNew}
-        type="button"
-      >
-        <Plus size={16} />
-        Add Task
-      </button>
+      <AddTaskButton disabled={addDisabled} onClick={onAdd} />
       <SegmentedControl
         label="Task Filter"
         values={filters}
-        value={workflow.filter}
-        onChange={workflow.setFilter}
+        value={controls.filter}
+        onChange={controls.setFilter}
       />
-      <TaskSortSelect value={workflow.mainView.sort} onChange={workflow.mainView.setSort} />
+      <TaskSortSelect value={controls.sort} onChange={controls.setSort} />
       <label className="relative inline-flex min-h-11 cursor-pointer items-center gap-2 font-semibold text-ink-muted">
         <input
-          checked={workflow.mainView.showCompleted}
+          checked={controls.showCompleted}
           className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
-          onChange={(event) => workflow.mainView.setShowCompleted(event.target.checked)}
+          onChange={(event) => controls.setShowCompleted(event.target.checked)}
           type="checkbox"
         />
         <span
           className="pointer-events-none inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border border-control-rule bg-surface text-surface transition-colors duration-150 ease-out peer-checked:border-accent peer-checked:bg-accent peer-focus-visible:shadow-[0_0_0_4px_var(--color-accent-soft)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent-hover"
           aria-hidden="true"
         >
-          {workflow.mainView.showCompleted ? <Check size={14} strokeWidth={3} /> : null}
+          {controls.showCompleted ? <Check size={14} strokeWidth={3} /> : null}
         </span>
         <span>Show completed</span>
       </label>
     </section>
+  );
+}
+
+function AddTaskButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <button className={buttonClass(true)} disabled={disabled} onClick={onClick} type="button">
+      <Plus size={16} />
+      Add Task
+    </button>
   );
 }
 
@@ -815,16 +851,14 @@ function TaskSortSelect({
   );
 }
 
-function TaskList(props: {
-  isLoading: boolean;
-  hasLoaded: boolean;
+function TaskList({
+  actions,
+  ...props
+}: TaskViewList & {
   title: string;
-  tasks: Task[];
   today: string;
   emptyText: string;
-  onDelete: (task: Task) => void;
-  onMove: (taskId: string, state: TaskState) => Promise<void>;
-  onUpdate: (taskId: string, input: TaskDraftFields) => Promise<void>;
+  actions?: TaskRowActions;
 }) {
   const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -845,6 +879,12 @@ function TaskList(props: {
     });
   }
 
+  const rowActions: TaskRowActions | undefined = actions && {
+    onDelete: actions.onDelete,
+    onMove: (id, state) => preserveRowFocus(() => actions.onMove(id, state)),
+    onUpdate: (id, fields) => preserveRowFocus(() => actions.onUpdate(id, fields)),
+  };
+
   return (
     <section aria-busy={props.isLoading} className="mt-6" ref={sectionRef}>
       <div className="flex items-center justify-between border-b border-rule pb-2">
@@ -860,19 +900,22 @@ function TaskList(props: {
       ) : props.tasks.length ? (
         <div className="mt-3 grid gap-2">
           {props.tasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              today={props.today}
-              onDelete={props.onDelete}
-              onMove={(id, state) => preserveRowFocus(() => props.onMove(id, state))}
-              onUpdate={(id, fields) => preserveRowFocus(() => props.onUpdate(id, fields))}
-            />
+            <TaskRow key={task.id} task={task} today={props.today} actions={rowActions} />
           ))}
         </div>
-      ) : (
+      ) : !props.loadMore ? (
         <p className="py-4 text-ink-muted">{props.emptyText}</p>
-      )}
+      ) : null}
+      {props.loadMore ? (
+        <button
+          className={cx(buttonClass(), "mt-4")}
+          disabled={props.loadMore.pending}
+          onClick={props.loadMore.run}
+          type="button"
+        >
+          {props.loadMore.pending ? "Loading Tasks…" : `Load more ${props.title} Tasks`}
+        </button>
+      ) : null}
     </section>
   );
 }
@@ -902,15 +945,11 @@ function TaskListSkeleton() {
 function TaskRow({
   task,
   today,
-  onDelete,
-  onMove,
-  onUpdate,
+  actions,
 }: {
-  task: Task;
+  task: TaskListItem;
   today: string;
-  onDelete: (task: Task) => void;
-  onMove: (taskId: string, state: TaskState) => Promise<void>;
-  onUpdate: (taskId: string, input: TaskDraftFields) => Promise<void>;
+  actions?: TaskRowActions;
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
@@ -935,14 +974,14 @@ function TaskRow({
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (titleMissing || saving) {
+    if (!actions || titleMissing || saving) {
       setShowTitleRequired(titleMissing);
       return;
     }
     setSaving(true);
     setActionError(null);
     try {
-      await onUpdate(task.id, { title, note, dueDate });
+      await actions.onUpdate(task.id, { title, note, dueDate });
       setEditing(false);
     } catch (error) {
       setActionError(taskActionError(error, "save"));
@@ -952,11 +991,11 @@ function TaskRow({
   }
 
   async function move(nextState: TaskState) {
-    if (saving || editing) return;
+    if (!actions || saving || editing) return;
     setSaving(true);
     setActionError(null);
     try {
-      await onMove(task.id, nextState);
+      await actions.onMove(task.id, nextState);
     } catch (error) {
       const action =
         nextState === "Active" ? "restore" : nextState === "Completed" ? "complete" : "archive";
@@ -966,12 +1005,16 @@ function TaskRow({
     }
   }
 
-  function cancelEdit() {
+  function resetDraft() {
     setTitle(task.title);
     setNote(task.note ?? "");
     setDueDate(task.dueDate ?? "");
     setShowTitleRequired(false);
     setActionError(null);
+  }
+
+  function cancelEdit() {
+    resetDraft();
     setEditing(false);
   }
 
@@ -988,7 +1031,7 @@ function TaskRow({
             : "border-accent bg-accent text-surface hover:bg-accent-hover",
         )}
         aria-label={task.taskState === "Active" ? "Complete Task" : "Restore Task"}
-        disabled={saving || editing}
+        disabled={!actions || saving || editing}
         onClick={() => void move(task.taskState === "Active" ? "Completed" : "Active")}
         title={task.taskState === "Active" ? "Complete Task" : "Restore Task"}
       >
@@ -997,7 +1040,7 @@ function TaskRow({
       <div className={cx("task-row__content", editing && "task-row__content--editing")}>
         {editing ? (
           <form className="task-form" onSubmit={save}>
-            <fieldset className="task-form min-w-0" disabled={saving}>
+            <fieldset className="task-form min-w-0" disabled={!actions || saving}>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1.5">
                   <span className="text-xs font-bold text-ink-muted">Title (required)</span>
@@ -1057,7 +1100,7 @@ function TaskRow({
                   <X size={16} />
                   Cancel
                 </button>
-                <button className={buttonClass(true)} disabled={saving} type="submit">
+                <button className={buttonClass(true)} disabled={!actions || saving} type="submit">
                   <Save size={16} />
                   {saving ? "Saving…" : "Save"}
                 </button>
@@ -1109,9 +1152,9 @@ function TaskRow({
               aria-label="Edit Task"
               ref={editButtonRef}
               className={iconButton}
-              disabled={saving}
+              disabled={!actions || saving}
               onClick={() => {
-                setActionError(null);
+                resetDraft();
                 setEditing(true);
               }}
               title="Edit Task"
@@ -1122,7 +1165,7 @@ function TaskRow({
               <button
                 aria-label="Restore Task"
                 className={iconButton}
-                disabled={saving}
+                disabled={!actions || saving}
                 onClick={() => void move("Active")}
                 title="Restore Task"
               >
@@ -1132,7 +1175,7 @@ function TaskRow({
               <button
                 aria-label="Archive Task"
                 className={iconButton}
-                disabled={saving}
+                disabled={!actions || saving}
                 onClick={() => void move("Archived")}
                 title="Archive Task"
               >
@@ -1142,8 +1185,8 @@ function TaskRow({
             <button
               aria-label="Delete Task"
               className={iconButton}
-              disabled={saving}
-              onClick={() => onDelete(task)}
+              disabled={!actions || saving}
+              onClick={() => actions?.onDelete(task)}
               title="Delete Task"
             >
               <Trash2 size={16} />
