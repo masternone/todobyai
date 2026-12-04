@@ -16,9 +16,9 @@ export type TaskViewSnapshot = {
 
 export type TaskActions = {
   addTask: (input: TaskDraftFields) => Promise<void>;
-  updateTask: (taskId: string, fields: TaskDraftFields) => Promise<void>;
-  moveTask: (taskId: string, taskState: TaskState) => Promise<void>;
-  deleteTask: (taskId: string) => Promise<void>;
+  updateTask: (taskId: string, fields: TaskDraftFields, revision?: number) => Promise<void>;
+  moveTask: (taskId: string, taskState: TaskState, revision?: number) => Promise<void>;
+  deleteTask: (taskId: string, revision?: number) => Promise<void>;
 };
 
 export type TaskAppContext = TaskActions & {

@@ -29,6 +29,7 @@ export default defineSchema({
   tasks: defineTable({
     collectionId: v.id("collections"),
     ...taskFields,
+    revision: v.optional(v.number()),
   })
     .index("by_collectionId_and_taskState_and_createdDate", [
       "collectionId",

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { clerkClient } from "@clerk/tanstack-react-start/server";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type WebSocketRoute,
+} from "@playwright/test";
 import { loadEnv } from "vite";
 
 type ClerkBrowser = {
@@ -20,7 +26,7 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
   browser,
   baseURL,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const env = loadEnv("development", process.cwd(), [
     "CLERK_SECRET_KEY",
     "VITE_CLERK_PUBLISHABLE_KEY",
@@ -53,10 +59,24 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     return user.id;
   }
 
-  async function openTasks() {
+  let holdResponses = false;
+  const heldResponses: Array<{ socket: WebSocketRoute; message: string | Buffer }> = [];
+  async function openTasks(interceptSocket = false) {
     const context = await browser.newContext({ baseURL });
     contexts.push(context);
     const page = await context.newPage();
+    if (interceptSocket) {
+      await page.routeWebSocket(
+        (url) => url.protocol === "ws:" && url.port === "3210",
+        (socket) => {
+          const server = socket.connectToServer();
+          server.onMessage((message) => {
+            if (holdResponses) heldResponses.push({ socket, message });
+            else socket.send(message);
+          });
+        },
+      );
+    }
     await page.goto("/task");
     return page;
   }
@@ -98,7 +118,7 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
   try {
     const alice = await createUser();
     const bob = await createUser();
-    const alicePage = await openTasks();
+    const alicePage = await openTasks(true);
     const otherSession = await openTasks();
     const bobPage = await openTasks();
     await bobPage
@@ -146,6 +166,117 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     await taskRow(otherSession, edited).getByRole("button", { name: "Edit Task" }).click();
     await expect(otherSession.getByRole("textbox", { name: "Title" })).toHaveValue(edited);
     await otherSession.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // A draft belongs to the editor, even after the Task leaves its list.
+    const conflictTitle = "Conflict " + randomUUID();
+    await createTask(alicePage, conflictTitle);
+    await taskRow(alicePage, conflictTitle).getByRole("button", { name: "Edit Task" }).click();
+    const draftDialog = alicePage.getByRole("dialog", { name: "Edit Task", exact: true });
+    await draftDialog.getByRole("textbox", { name: "Title" }).fill("My unsaved title");
+    await draftDialog.getByRole("textbox", { name: "Note" }).fill("My unsaved note");
+    await draftDialog.getByLabel("Due Date", { exact: true }).fill("2026-12-20");
+    await taskRow(otherSession, conflictTitle).getByRole("button", { name: "Edit Task" }).click();
+    const remoteEditor = otherSession.getByRole("dialog", { name: "Edit Task", exact: true });
+    await remoteEditor.getByRole("textbox", { name: "Note" }).fill("New remote note");
+    await remoteEditor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText(
+      "New remote note",
+    );
+    await expect(draftDialog.getByRole("textbox", { name: "Note" })).toHaveValue("My unsaved note");
+    await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await draftDialog.getByRole("button", { name: "Keep draft and use current version" }).click();
+    await draftDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(draftDialog).toBeHidden();
+    await expect(taskRow(otherSession, "My unsaved title")).toContainText("My unsaved note");
+    await taskRow(alicePage, "My unsaved title").getByRole("button", { name: "Edit Task" }).click();
+    await draftDialog.getByRole("textbox", { name: "Note" }).fill("Draft across Task States");
+    await otherSession.getByLabel("Show completed").check();
+    await taskRow(otherSession, "My unsaved title")
+      .getByRole("button", { name: "Complete Task" })
+      .click();
+    await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText(
+      "Completed",
+    );
+    await taskRow(otherSession, "My unsaved title")
+      .getByRole("button", { name: "Archive Task" })
+      .click();
+    await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText(
+      "Archived",
+    );
+    await otherSession.getByRole("link", { name: "Archive", exact: true }).click();
+    await taskRow(otherSession, "My unsaved title")
+      .getByRole("button", { name: "Restore Task" })
+      .first()
+      .click();
+    await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText("Active");
+    await otherSession.getByRole("link", { name: "Tasks", exact: true }).click();
+    await taskRow(otherSession, "My unsaved title")
+      .getByRole("button", { name: "Delete Task" })
+      .click();
+    await deleteDialog(otherSession).getByRole("button", { name: "Delete Task" }).click();
+    await expect(draftDialog.getByRole("alert")).toContainText("was deleted in another session");
+    await expect(draftDialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "My unsaved title",
+    );
+    await expect(draftDialog.getByRole("textbox", { name: "Note" })).toHaveValue(
+      "Draft across Task States",
+    );
+    await expect(draftDialog.getByLabel("Due Date", { exact: true })).toHaveValue("2026-12-20");
+    await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await draftDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // Disconnection keeps the list and draft visible but sends no new changes.
+    await taskRow(alicePage, edited).getByRole("button", { name: "Edit Task" }).click();
+    await draftDialog.getByRole("textbox", { name: "Note" }).fill("Draft kept through reconnect");
+    await alicePage.context().setOffline(true);
+    await expect(draftDialog.getByRole("status")).toContainText("Disconnected");
+    await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await taskRow(otherSession, edited).getByRole("button", { name: "Edit Task" }).click();
+    await remoteEditor.getByRole("textbox", { name: "Note" }).fill("Changed while disconnected");
+    await remoteEditor.getByRole("button", { name: "Save", exact: true }).click();
+    await alicePage.context().setOffline(false);
+    await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText(
+      "Changed while disconnected",
+    );
+    await expect(draftDialog.getByRole("textbox", { name: "Note" })).toHaveValue(
+      "Draft kept through reconnect",
+    );
+    await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await draftDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await alicePage.context().setOffline(true);
+    await expect(alicePage.getByRole("status")).toContainText("Disconnected");
+    await expect(taskRow(alicePage, edited)).toBeVisible();
+    await expect(alicePage.getByRole("button", { name: "Add Task" })).toBeDisabled();
+    await expect(
+      taskRow(alicePage, edited).getByRole("button", { name: "Complete Task" }),
+    ).toBeDisabled();
+    await alicePage.context().setOffline(false);
+    await expect(alicePage.getByRole("button", { name: "Add Task" })).toBeEnabled();
+
+    // Interrupt the response after the server commits, before this session knows.
+    const unconfirmedTitle = "Awaiting confirmation " + randomUUID();
+    await alicePage.getByRole("button", { name: "Add Task" }).click();
+    const pendingComposer = alicePage.getByRole("dialog", { name: "Add Task", exact: true });
+    await pendingComposer.getByRole("textbox", { name: "Title" }).fill(unconfirmedTitle);
+    holdResponses = true;
+    await pendingComposer.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(taskRow(otherSession, unconfirmedTitle)).toBeVisible();
+    await expect(pendingComposer.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    await alicePage.context().setOffline(true);
+    await expect(pendingComposer.getByRole("status")).toContainText("result is unknown");
+    await expect(pendingComposer.getByRole("textbox", { name: "Title" })).toHaveValue(
+      unconfirmedTitle,
+    );
+    holdResponses = false;
+    for (const { socket, message } of heldResponses.splice(0)) socket.send(message);
+    await alicePage.context().setOffline(false);
+    await expect(pendingComposer).toBeHidden();
+    await expect(taskRow(alicePage, unconfirmedTitle)).toHaveCount(1);
+    await taskRow(otherSession, unconfirmedTitle)
+      .getByRole("button", { name: "Delete Task" })
+      .click();
+    await deleteDialog(otherSession).getByRole("button", { name: "Delete Task" }).click();
+    await expect(taskRow(alicePage, unconfirmedTitle)).toHaveCount(0);
 
     const undated = `Buy flour ${randomUUID()}`;
     await createTask(alicePage, undated);
@@ -202,7 +333,15 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     );
     await deleteDialog(alicePage).getByRole("button", { name: "Keep Task" }).click();
 
-    await alicePage.getByRole("button", { name: "Sign out" }).click();
+    await taskRow(alicePage, undated).getByRole("button", { name: "Edit Task" }).click();
+    await alicePage
+      .getByRole("dialog", { name: "Edit Task" })
+      .getByRole("textbox", { name: "Note" })
+      .fill("Protected unsaved text");
+    // Sign-out can also arrive from another tab while an editor is open.
+    await alicePage.evaluate(async () => {
+      await (window as unknown as { Clerk: { signOut(): Promise<void> } }).Clerk.signOut();
+    });
     await expect(alicePage).toHaveURL(/\/$/);
     await expect(taskRow(alicePage, undated)).toHaveCount(0);
     await signIn(alicePage, bob);
