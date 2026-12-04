@@ -1,6 +1,15 @@
 import { useAuth } from "@clerk/tanstack-react-start";
-import { ConvexReactClient, useConvexAuth, useMutation, usePaginatedQuery } from "convex/react";
+import {
+  ConvexReactClient,
+  useConvex,
+  useConvexAuth,
+  useConvexConnectionState,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+} from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
+import { ConvexError } from "convex/values";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -10,6 +19,7 @@ import {
   type PrivateTaskListOptions,
   type PrivateTaskSnapshot,
 } from "./client/convexTaskClient";
+import { taskActionError } from "./taskActionError";
 import { getConvexTaskUrl } from "./taskBackend";
 import { defaultTaskSort, type TaskActions, type TaskViewName } from "./taskAppState";
 import { useLocalDay } from "./localDay";
@@ -58,16 +68,18 @@ function ConvexTaskSession({
   return (
     <TaskReadBoundary
       key={attempt}
-      fallback={
+      fallback={(accessDenied) => (
         <TaskView
           controls={controls}
           lists={{}}
           isLoading={false}
-          error={readError}
+          error={
+            accessDenied ? "Task access was denied. Refresh Tasks or sign in again." : readError
+          }
           onRetry={retry}
           today=""
         />
-      }
+      )}
     >
       <ConvexSessionClient>
         <LivePrivateTasks
@@ -113,6 +125,30 @@ function LivePrivateTasks({
   onRetry: () => void;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
+  const client = useConvex();
+  const connection = useConvexConnectionState();
+  const [online, setOnline] = useState(true);
+  const [commandError, setCommandError] = useState<string | undefined>();
+  const [denied, setDenied] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const refresh = connection.connectionCount;
+  const connected = online && connection.isWebSocketConnected;
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  const editedTask = useQuery(
+    api.privateTasks.get,
+    isAuthenticated && !denied && editingTaskId
+      ? { taskId: editingTaskId as Id<"tasks">, refresh }
+      : "skip",
+  );
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
   const edit = useMutation(api.privateTasks.edit);
@@ -122,20 +158,20 @@ function LivePrivateTasks({
   const today = useLocalDay();
   const { view, filter, sort, showCompleted } = controls;
   const state = view === "Archive" ? "Archived" : "Active";
-  const dateFilter = { filter, today: filter === "All" ? "" : today };
+  const dateFilter = { refresh, filter, today: filter === "All" ? "" : today };
   const matchesSnapshot = filter === "All" && sort === defaultTaskSort(view);
   const tasks = usePrivateTaskList(
-    isAuthenticated ? { state, sort, ...dateFilter } : "skip",
+    isAuthenticated && !denied ? { state, sort, ...dateFilter } : "skip",
     matchesSnapshot ? initialTasks : undefined,
   );
   const completed = usePrivateTaskList(
-    isAuthenticated && view === "Tasks" && showCompleted
+    isAuthenticated && !denied && view === "Tasks" && showCompleted
       ? { state: "Completed", ...dateFilter }
       : "skip",
   );
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !connected || denied) return;
     let active = true;
     void provision({}).catch(() => {
       if (active) setProvisionFailed(true);
@@ -143,35 +179,90 @@ function LivePrivateTasks({
     return () => {
       active = false;
     };
-  }, [isAuthenticated, provision]);
+  }, [isAuthenticated, connected, denied, provision]);
 
-  const error =
-    !isLoading && !isAuthenticated
+  const error = denied
+    ? "Task access was denied. Refresh Tasks or sign in again."
+    : !isLoading && !isAuthenticated
       ? "Could not verify your session. Refresh Tasks or sign in again."
       : provisionFailed
         ? readError
         : undefined;
+  const ready =
+    connected &&
+    !tasks.isLoading &&
+    !(showCompleted && completed.isLoading) &&
+    (!editingTaskId || editedTask !== undefined);
+  async function command(
+    run: () => Promise<unknown>,
+    stateAction?: "restore" | "complete" | "archive",
+  ) {
+    // Recheck at the event boundary. Never enqueue a new command while offline.
+    if (!ready || !navigator.onLine || !client.connectionState().isWebSocketConnected)
+      throw new Error("Tasks are disconnected.");
+    setCommandError(undefined);
+    try {
+      await run();
+    } catch (error) {
+      if (isTaskAccessError(error)) setDenied(true);
+      else if (stateAction) setCommandError(taskActionError(error, stateAction));
+      throw error;
+    }
+  }
   const actions: TaskActions | undefined =
     isAuthenticated && !error
       ? {
           addTask: async (input) => {
-            await create(input);
+            await command(() => create(input));
           },
-          updateTask: async (taskId, fields) => {
-            await edit({ taskId: taskId as Id<"tasks">, fields });
+          updateTask: async (taskId, fields, expectedRevision) => {
+            await command(() =>
+              edit({
+                taskId: taskId as Id<"tasks">,
+                fields,
+                expectedRevision: requireRevision(expectedRevision),
+              }),
+            );
           },
-          moveTask: async (taskId, state) => {
-            await move({ taskId: taskId as Id<"tasks">, state });
+          moveTask: async (taskId, state, expectedRevision) => {
+            await command(
+              () =>
+                move({
+                  taskId: taskId as Id<"tasks">,
+                  state,
+                  expectedRevision: requireRevision(expectedRevision),
+                }),
+              state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
+            );
           },
-          deleteTask: async (taskId) => {
-            await remove({ taskId: taskId as Id<"tasks"> });
+          deleteTask: async (taskId, expectedRevision) => {
+            await command(() =>
+              remove({
+                taskId: taskId as Id<"tasks">,
+                expectedRevision: requireRevision(expectedRevision),
+              }),
+            );
           },
         }
       : undefined;
 
   return (
     <TaskView
+      key={error ? "denied" : "authorized"}
       controls={controls}
+      actionNotice={error ? undefined : commandError}
+      changesDisabled={!ready}
+      editedTask={editedTask}
+      onEditTaskChange={setEditingTaskId}
+      connectionMessage={
+        !connected
+          ? connection.inflightMutations > 0
+            ? "Disconnected. A change is awaiting confirmation. Its result is unknown until reconnecting. The last loaded Tasks may be out of date."
+            : "Disconnected. Showing the last loaded Tasks, which may be out of date. Changes are disabled until reconnecting."
+          : !ready
+            ? "Refreshing current Tasks before changes are enabled…"
+            : undefined
+      }
       lists={error ? {} : { [state]: tasks, Completed: completed }}
       isLoading={!error && (isLoading || tasks.isLoading)}
       error={error}
@@ -187,6 +278,8 @@ function usePrivateTaskList(
   initialTasks?: PrivateTask[],
 ): TaskViewList {
   const [loadedOnce, setLoadedOnce] = useState(false);
+  const cache = useRef<{ key: string; tasks: PrivateTask[] } | null>(null);
+  const queryKey = options === "skip" ? "skip" : JSON.stringify({ ...options, refresh: undefined });
   const pages = usePaginatedQuery(api.privateTasks.list, options, {
     initialNumItems: privateTaskPageSize,
   });
@@ -213,10 +306,16 @@ function usePrivateTaskList(
     (undatedOptions !== "skip" && next.status === "LoadingFirstPage");
   const snapshot = !loadedOnce && loadingFirst ? initialTasks : undefined;
 
+  const results = [...pages.results, ...undated.results];
+  useEffect(() => {
+    if (!loadingFirst && options !== "skip") cache.current = { key: queryKey, tasks: results };
+  });
+  const retained =
+    loadingFirst && cache.current?.key === queryKey ? cache.current.tasks : undefined;
   return {
-    tasks: snapshot ?? [...pages.results, ...undated.results],
-    hasLoaded: Boolean(snapshot) || !loadingFirst,
-    isLoading: loadingFirst && !snapshot,
+    tasks: snapshot ?? retained ?? results,
+    hasLoaded: Boolean(snapshot || retained) || !loadingFirst,
+    isLoading: loadingFirst || (undatedOptions !== "skip" && undated.status === "LoadingFirstPage"),
     loadMore:
       next.status === "CanLoadMore" || pending
         ? { run: () => next.loadMore(privateTaskPageSize), pending }
@@ -224,14 +323,28 @@ function usePrivateTaskList(
   };
 }
 
-class TaskReadBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
-  state = { failed: false };
+class TaskReadBoundary extends Component<{
+  children: ReactNode;
+  fallback: (accessDenied: boolean) => ReactNode;
+}> {
+  state = { failed: false, accessDenied: false };
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown) {
+    return { failed: true, accessDenied: isTaskAccessError(error) };
   }
 
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+    return this.state.failed ? this.props.fallback(this.state.accessDenied) : this.props.children;
   }
+}
+
+function requireRevision(revision?: number): number {
+  if (revision === undefined) throw new Error("Refresh Tasks before changing this Task.");
+  return revision;
+}
+
+function isTaskAccessError(error: unknown): boolean {
+  const reason =
+    error instanceof ConvexError ? error.data : error instanceof Error ? error.message : "";
+  return reason === "Sign in to access Tasks." || reason === "Task access denied.";
 }

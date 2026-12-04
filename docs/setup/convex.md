@@ -136,6 +136,6 @@ TODO_BY_AI_E2E_TASK_BACKEND=convex VITE_CONVEX_URL=http://127.0.0.1:3210 npm run
 
 The test creates and removes temporary Clerk development Users. Its Task data is stored in the disposable local deployment. It exercises the Task and Archive controls, live updates across two sessions, private SSR responses, and sign-out and sign-in as a different User.
 
-The later Collections and cutover issues cover shared access, stale edits, and migration checks. Compare migrated Task counts and fields before switching authoritative writes away from libSQL.
+The Convex path rejects stale Task revisions, preserves edit drafts during remote changes, and disables changes while disconnected. The later Collections and cutover issues cover shared access and migration checks. Compare migrated Task counts and fields before switching authoritative writes away from libSQL.
 
 See the [confirmed acceptance criteria](../../.scratch/collections/PRD.md#acceptance-criteria) and [current Convex limits](https://docs.convex.dev/production/state/limits).

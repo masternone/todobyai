@@ -139,12 +139,18 @@ describe("Private Tasks", () => {
       backend.mutation(api.privateTasks.create, { title: "Buy apples" }),
     ).rejects.toThrow("Sign in");
     await expect(
-      backend.mutation(api.privateTasks.edit, { taskId, fields: { title: "Changed" } }),
+      backend.mutation(api.privateTasks.edit, {
+        expectedRevision: 0,
+        taskId,
+        fields: { title: "Changed" },
+      }),
     ).rejects.toThrow("Sign in");
     await expect(
-      backend.mutation(api.privateTasks.move, { taskId, state: "Completed" }),
+      backend.mutation(api.privateTasks.move, { expectedRevision: 0, taskId, state: "Completed" }),
     ).rejects.toThrow("Sign in");
-    await expect(backend.mutation(api.privateTasks.remove, { taskId })).rejects.toThrow("Sign in");
+    await expect(
+      backend.mutation(api.privateTasks.remove, { expectedRevision: 0, taskId }),
+    ).rejects.toThrow("Sign in");
   });
 
   it.each([
@@ -161,7 +167,7 @@ describe("Private Tasks", () => {
       const modifiedDate = "2021-03-04T00:00:00.000Z";
       await backend.run((ctx) => ctx.db.patch("tasks", taskId, { taskState: from, modifiedDate }));
       const original = await backend.run((ctx) => ctx.db.get("tasks", taskId));
-      await alice.mutation(api.privateTasks.move, { taskId, state });
+      await alice.mutation(api.privateTasks.move, { expectedRevision: 0, taskId, state });
       const { page } = await alice.query(api.privateTasks.list, { ...firstPage, state });
       expect(page[0]).toMatchObject({
         id: taskId,
@@ -169,7 +175,7 @@ describe("Private Tasks", () => {
         createdDate: original?.createdDate,
       });
       expect(page[0].modifiedDate).not.toBe(modifiedDate);
-      await alice.mutation(api.privateTasks.move, { taskId, state });
+      await alice.mutation(api.privateTasks.move, { expectedRevision: 1, taskId, state });
       expect((await backend.run((ctx) => ctx.db.get("tasks", taskId)))?.modifiedDate).toBe(
         page[0].modifiedDate,
       );
@@ -179,11 +185,11 @@ describe("Private Tasks", () => {
   it("rejects Archived to Completed without changing the Task", async () => {
     const { alice } = setup();
     const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
-    await alice.mutation(api.privateTasks.move, { taskId, state: "Archived" });
+    await alice.mutation(api.privateTasks.move, { expectedRevision: 0, taskId, state: "Archived" });
     const args = { ...firstPage, state: "Archived" as const };
     const before = await alice.query(api.privateTasks.list, args);
     await expect(
-      alice.mutation(api.privateTasks.move, { taskId, state: "Completed" }),
+      alice.mutation(api.privateTasks.move, { expectedRevision: 1, taskId, state: "Completed" }),
     ).rejects.toThrow("Cannot move Task");
     expect((await alice.query(api.privateTasks.list, args)).page).toEqual(before.page);
   });
@@ -199,9 +205,14 @@ describe("Private Tasks", () => {
       );
 
       await expect(
-        alice.mutation(api.privateTasks.edit, { taskId, fields: { title: " " } }),
+        alice.mutation(api.privateTasks.edit, {
+          expectedRevision: 0,
+          taskId,
+          fields: { title: " " },
+        }),
       ).rejects.toThrow("Title is required.");
       await alice.mutation(api.privateTasks.edit, {
+        expectedRevision: 0,
         taskId,
         fields: { title: " Edited ", note: " Note ", dueDate: "2026-12-05" },
       });
@@ -216,41 +227,199 @@ describe("Private Tasks", () => {
         dueDate: "2026-12-05",
       });
       expect(page[0].modifiedDate).not.toBe(createdDate);
-      await alice.mutation(api.privateTasks.remove, { taskId });
+      await alice.mutation(api.privateTasks.remove, { expectedRevision: 1, taskId });
       expect((await alice.query(api.privateTasks.list, args)).page).toEqual([]);
     },
   );
 
-  it("preserves both a field edit and a simultaneous state change", async () => {
+  it("rejects a second session's stale edit without merging or changing newer data", async () => {
     const { alice, aliceOtherSession } = setup();
     const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
-    await Promise.all([
-      alice.mutation(api.privateTasks.edit, { taskId, fields: { title: "Edited" } }),
-      aliceOtherSession.mutation(api.privateTasks.move, { taskId, state: "Archived" }),
+    const original = await alice.query(api.privateTasks.get, { taskId });
+    await aliceOtherSession.mutation(api.privateTasks.edit, {
+      taskId,
+      expectedRevision: original!.revision,
+      fields: { note: "New note" },
+    });
+    await expect(
+      alice.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: original!.revision,
+        fields: { title: "Stale title" },
+      }),
+    ).rejects.toThrow("Task changed.");
+    const current = await alice.query(api.privateTasks.get, { taskId });
+    expect(current).toMatchObject({ title: "Private", note: "New note", revision: 1 });
+    await alice.mutation(api.privateTasks.edit, {
+      taskId,
+      expectedRevision: current!.revision,
+      fields: { title: "Reviewed title" },
+    });
+    expect(await alice.query(api.privateTasks.get, { taskId })).toMatchObject({
+      title: "Reviewed title",
+      note: "New note",
+      revision: 2,
+    });
+  });
+
+  it("accepts only one of two simultaneous commands based on the same revision", async () => {
+    const { alice, aliceOtherSession } = setup();
+    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    const results = await Promise.allSettled([
+      alice.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: 0,
+        fields: { title: "Edited" },
+      }),
+      aliceOtherSession.mutation(api.privateTasks.move, {
+        taskId,
+        expectedRevision: 0,
+        state: "Archived",
+      }),
     ]);
-    expect(
-      (await alice.query(api.privateTasks.list, { ...firstPage, state: "Archived" })).page[0],
-    ).toMatchObject({ id: taskId, title: "Edited", taskState: "Archived" });
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(rejected?.reason.message).toContain("Task changed.");
+    const current = (await alice.query(api.privateTasks.get, { taskId }))!;
+    expect(current.revision).toBe(1);
+    expect([
+      ["Edited", "Active"],
+      ["Original", "Archived"],
+    ]).toContainEqual([current.title, current.taskState]);
+  });
+
+  it.each(["Completed", "Archived", "Active"] as const)(
+    "rejects stale %s and deletion actions",
+    async (state) => {
+      const { alice, aliceOtherSession, backend } = setup();
+      const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+      if (state === "Active")
+        await backend.run((ctx) => ctx.db.patch("tasks", taskId, { taskState: "Archived" }));
+      await aliceOtherSession.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: 0,
+        fields: { title: "Newer" },
+      });
+      const before = await alice.query(api.privateTasks.get, { taskId });
+      await expect(
+        alice.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state }),
+      ).rejects.toThrow("Task changed.");
+      await expect(
+        alice.mutation(api.privateTasks.remove, { taskId, expectedRevision: 0 }),
+      ).rejects.toThrow("Task changed.");
+      expect(await alice.query(api.privateTasks.get, { taskId })).toEqual(before);
+    },
+  );
+
+  it("rejects edits after a remote state change or deletion", async () => {
+    const { alice, aliceOtherSession } = setup();
+    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    await aliceOtherSession.mutation(api.privateTasks.move, {
+      taskId,
+      expectedRevision: 0,
+      state: "Archived",
+    });
+    await expect(
+      alice.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: 0,
+        fields: { title: "Draft" },
+      }),
+    ).rejects.toThrow("Task changed.");
+    await aliceOtherSession.mutation(api.privateTasks.remove, { taskId, expectedRevision: 1 });
+    expect(await alice.query(api.privateTasks.get, { taskId })).toBeNull();
+    await expect(
+      alice.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: 1,
+        fields: { title: "Draft" },
+      }),
+    ).rejects.toThrow("Task not found.");
+    expect((await alice.query(api.privateTasks.list, firstPage)).page).toEqual([]);
+  });
+
+  it("versions legacy records independently of identical Modified Dates", async () => {
+    const { alice, aliceOtherSession, backend } = setup();
+    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    await backend.run((ctx) => ctx.db.patch("tasks", taskId, { revision: undefined }));
+    const original = await alice.query(api.privateTasks.get, { taskId });
+    expect(original!.revision).toBe(0);
+    await aliceOtherSession.mutation(api.privateTasks.edit, {
+      taskId,
+      expectedRevision: 0,
+      fields: { title: "Newer" },
+    });
+    await backend.run((ctx) =>
+      ctx.db.patch("tasks", taskId, { modifiedDate: original!.modifiedDate }),
+    );
+    await expect(
+      alice.mutation(api.privateTasks.remove, { taskId, expectedRevision: 0 }),
+    ).rejects.toThrow("Task changed.");
+    for (const expectedRevision of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(
+        alice.mutation(api.privateTasks.edit, {
+          taskId,
+          expectedRevision,
+          fields: { title: "Invalid" },
+        }),
+      ).rejects.toThrow("Invalid Task revision.");
+    }
+    const missingRevision = { taskId, fields: { title: "No revision" } };
+    // @ts-expect-error Older clients must reload, never bypass revision checking.
+    const oldClientRequest = alice.mutation(api.privateTasks.edit, missingRevision);
+    await expect(oldClientRequest).rejects.toThrow();
   });
 
   it("rejects commands that target another User's Task", async () => {
     const { alice, bob } = setup();
     const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
     await bob.mutation(api.privateTasks.provision, {});
-    await expect(
-      bob.mutation(api.privateTasks.edit, { taskId, fields: { title: "Changed" } }),
-    ).rejects.toThrow("Task not found.");
-    await expect(
-      bob.mutation(api.privateTasks.move, { taskId, state: "Archived" }),
-    ).rejects.toThrow("Task not found.");
-    await expect(bob.mutation(api.privateTasks.remove, { taskId })).rejects.toThrow(
-      "Task not found.",
+    await expect(bob.query(api.privateTasks.get, { taskId })).rejects.toThrow(
+      "Task access denied.",
     );
+    await expect(
+      bob.mutation(api.privateTasks.edit, {
+        expectedRevision: 0,
+        taskId,
+        fields: { title: "Changed" },
+      }),
+    ).rejects.toThrow("Task access denied.");
+    await expect(
+      bob.mutation(api.privateTasks.move, { expectedRevision: 0, taskId, state: "Archived" }),
+    ).rejects.toThrow("Task access denied.");
+    await expect(
+      bob.mutation(api.privateTasks.remove, { expectedRevision: 0, taskId }),
+    ).rejects.toThrow("Task access denied.");
     expect((await alice.query(api.privateTasks.list, firstPage)).page[0]).toMatchObject({
       id: taskId,
       title: "Private",
       taskState: "Active",
     });
+  });
+
+  it("checks current access before revision conflicts and clears revoked reads", async () => {
+    const { alice, bob, backend } = setup();
+    const taskId = await alice.mutation(api.privateTasks.create, { title: "Protected" });
+    await bob.mutation(api.privateTasks.provision, {});
+    await backend.run(async (ctx) => {
+      const task = (await ctx.db.get("tasks", taskId))!;
+      const users = await ctx.db
+        .query("users")
+        .withIndex("by_tokenIdentifier", (q) => q.eq("tokenIdentifier", issuer + "|bob"))
+        .unique();
+      await ctx.db.patch("collections", task.collectionId, { ownerUserId: users!._id });
+    });
+    expect((await alice.query(api.privateTasks.list, firstPage)).page).toEqual([]);
+    await expect(alice.query(api.privateTasks.get, { taskId })).rejects.toThrow(
+      "Task access denied.",
+    );
+    await expect(
+      alice.mutation(api.privateTasks.edit, {
+        taskId,
+        expectedRevision: -1,
+        fields: { title: "Unauthorized" },
+      }),
+    ).rejects.toThrow("Task access denied.");
   });
 
   it("filters by local day and sorts in the requested order across pages", async () => {
@@ -301,8 +470,16 @@ describe("Private Tasks", () => {
     expect(datedSecond.page.map(({ id }) => id)).toEqual([dueToday]);
     expect(await list({ sort: "By Due Date", undated: true })).toEqual([newestUndated, undated]);
 
-    await alice.mutation(api.privateTasks.move, { taskId: past, state: "Completed" });
-    await alice.mutation(api.privateTasks.move, { taskId: dueToday, state: "Completed" });
+    await alice.mutation(api.privateTasks.move, {
+      expectedRevision: 0,
+      taskId: past,
+      state: "Completed",
+    });
+    await alice.mutation(api.privateTasks.move, {
+      expectedRevision: 0,
+      taskId: dueToday,
+      state: "Completed",
+    });
     expect(await list({ state: "Completed", sort: "Oldest" })).toEqual([dueToday, past]);
     expect(await list({ state: "Completed", filter: "Past Due", today })).toEqual([past]);
   });
