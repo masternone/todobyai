@@ -20,12 +20,15 @@ export default defineSchema({
   users: defineTable({
     tokenIdentifier: v.string(),
     clerkUserId: v.string(),
+    email: v.optional(v.string()),
   }).index("by_tokenIdentifier", ["tokenIdentifier"]),
   collections: defineTable({
-    kind: v.literal("private"),
-    name: v.literal("Private"),
+    kind: v.union(v.literal("private"), v.literal("shared")),
+    name: v.string(),
     ownerUserId: v.id("users"),
-  }).index("by_ownerUserId_and_kind", ["ownerUserId", "kind"]),
+  })
+    .index("by_ownerUserId_and_kind", ["ownerUserId", "kind"])
+    .index("by_ownerUserId_and_name", ["ownerUserId", "name"]),
   tasks: defineTable({
     collectionId: v.id("collections"),
     ...taskFields,

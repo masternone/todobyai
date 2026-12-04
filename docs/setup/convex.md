@@ -1,6 +1,6 @@
 # Set up Convex for Todo by AI
 
-Checked against official documentation on 2026-12-02. The default Task backend is libSQL. Developers can opt in to the Convex Task and Archive views for their Private Collection.
+Checked against official documentation on 2026-12-02. The default Task backend is libSQL. Developers can opt in to the Convex Task and Archive views across their owned Collections.
 
 Use the existing repository and Clerk application. See the [Collection requirements](../../.scratch/collections/PRD.md) and [backend decision](../adr/0005-use-convex-for-task-storage-and-realtime.md).
 
@@ -80,7 +80,7 @@ Then synchronize the configuration with `npx convex dev`. Keep that process runn
 
 Clerk's guide names the issuer setting `CLERK_FRONTEND_API_URL`. This app uses `CLERK_JWT_ISSUER_DOMAIN`. Sources: [Convex Clerk setup](https://docs.convex.dev/auth/clerk), [Clerk Convex integration](https://clerk.com/docs/guides/development/integrations/databases/convex).
 
-## 3. Enable the Private Task workflow in development
+## 3. Enable the Task workflow and Collections in development
 
 With `npx convex dev` running against the selected development deployment, start the web app in another terminal.
 
@@ -89,6 +89,12 @@ VITE_TODO_BY_AI_TASK_BACKEND=convex npm run dev
 ```
 
 Sign in through Clerk and open `/task`. Add a Task, then check that it appears in another session signed in as the same User. To use the existing workflow, start the app with the flag unset or set to `libsql`.
+
+Manage Collections opens the management panel from Tasks or Archive. Users can create and rename owned Collections. Names are trimmed, must contain 1 to 100 characters, and must be unique for their Owner. Private is reserved without regard to case. A User can own up to 100 Collections, including Private. Sharing and membership management are added by subsequent issues.
+
+Task creation requires one Collection and defaults to Private. Task lists merge indexed streams across accessible Collections with `convex-helpers/server/stream`, preserving pagination, sorting, and Task revision checks. Collection renames update choices and badges through a separate live query without modifying Tasks.
+
+Owner badges show the Owner email on hover, keyboard focus, or activation by keyboard or touch. Escape dismisses the information without moving focus; activating the badge reopens it. The email comes from an authenticated Convex action that reads the Owner's Clerk profile, then stores only the email on the corresponding User. Add the existing matching Clerk development secret to the **development Convex deployment** for that lookup. Pipe the secret into `npx convex env set CLERK_SECRET_KEY` and verify its presence with `npx convex env list --names-only`. Keep it server-side. A failed lookup leaves Task actions usable and offers a retry in management.
 
 The route loader reads through a request-scoped `ConvexHttpClient` with the Clerk session token. In the browser, `ConvexProviderWithClerk` authenticates a client scoped to the signed-in session, and `usePaginatedQuery` subscribes to the list. This integration uses Convex's React hooks and retains the decision in [ADR 0001](../adr/0001-defer-tanstack-query.md).
 
@@ -112,11 +118,11 @@ The command supplies the selected deployment URL to the frontend build. The web 
 
 ## Conditional values and URL distinctions
 
-| Value                          | When it is needed                                                                                        | Location                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app | Local app environment if a consumer is added       |
-| `CLERK_SECRET_KEY` in Convex   | Only if a Convex action performs the exact-email Clerk Backend API lookup instead of the Start server    | Secret in the selected Convex deployment           |
-| `CLERK_WEBHOOK_SIGNING_SECRET` | When a Clerk webhook receiver is implemented, including deleted-Owner handling                           | Secret on whichever backend receives that endpoint |
+| Value                          | When it is needed                                                                                              | Location                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app       | Local app environment if a consumer is added       |
+| `CLERK_SECRET_KEY` in Convex   | Required for the authenticated Owner email lookup; also available for subsequent exact-email membership lookup | Secret in the selected Convex deployment           |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | When a Clerk webhook receiver is implemented, including deleted-Owner handling                                 | Secret on whichever backend receives that endpoint |
 
 `VITE_CONVEX_URL` points to `.convex.cloud` for client queries, mutations, and subscriptions. `.convex.site` hosts HTTP actions and is not interchangeable with it. Copy the actual URLs from the dashboard or CLI. Convex supplies backend `CONVEX_CLOUD_URL` and `CONVEX_SITE_URL` system values itself. Source: [HTTP actions](https://docs.convex.dev/functions/http-actions).
 
