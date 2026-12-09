@@ -139,9 +139,9 @@ The palette is a restrained slate work surface with a single teal signal color a
 
 ### Hierarchy
 
-- **Headline** (700, 1.875rem, 1.25): Tasks and Archive route titles.
+- **Headline** (700, 1.875rem, 1.25). Route titles for Manage Collections, Tasks, and Archive.
 - **Title** (700, 1.125rem, 1.556): Section headings and dialog headings.
-- **Task Title** (600, 1rem, normal): Individual task titles inside rows.
+- **Row title** (600, 1rem, normal). Task titles and Collection names inside rows.
 - **Body** (400, 1rem, 1.5): Task notes, due dates, empty states, and general UI text. Prose should stay near 65-75ch when it grows.
 - **Label** (700, 0.75rem, 1.33): Form labels, control labels, metadata labels, and the small "Todo by AI" brand mark.
 
@@ -151,7 +151,7 @@ The palette is a restrained slate work surface with a single teal signal color a
 
 ## Layout
 
-Tasks and Archive use a centered container up to 1152px wide, with 16px page padding below 768px and 32px above it. The splash uses a 1024px container with 24px padding below 768px and 40px above it.
+Manage Collections, Tasks, and Archive share a centered container up to 1152px wide, with 16px page padding below 768px and 32px from 768px. The splash uses a 1024px container with 24px padding below 768px and 40px above it.
 
 Task controls form a single column below 640px, two columns from 640px, and a horizontal row from 1024px. The native sort control fills its track on small screens and is 216px wide from 640px. Its overall height is 46px, including its border.
 
@@ -159,19 +159,20 @@ Task rows use a 44px state-control column and a flexible content column. Actions
 
 ## Elevation & Depth
 
-The system is flat by default and uses tonal layering, borders, and spacing before shadows. Shadow is reserved for modal dialogs and the enhanced native select picker, where it clarifies modal depth against a dimmed slate backdrop.
+Keep Task and Collection rows flat. Use shadows for modal dialogs, the enhanced native select picker, and floating toasts.
 
 ### Shadow Vocabulary
 
-- **Dialog Lift** (`box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)`): Use for composer and confirmation dialogs above the task list. The enhanced native select picker uses a smaller offset shadow.
+- **Dialog Lift**. Use `shadow-xl` for dialogs against a dimmed slate backdrop, including the Members dialog. The enhanced native select picker uses a smaller offset shadow.
+- **Toast shadow**. Use `shadow-md` to distinguish a floating toast from the page beneath it.
 
 ### Named Rules
 
-**The Flat Until Interrupted Rule.** Surfaces are flat at rest. If a shadow appears, the user should understand that something has interrupted the main workflow.
+**The Flat Until Interrupted Rule.** Surfaces are flat at rest. A shadow marks a floating control, dialog, or notification.
 
 ## Shapes
 
-Buttons and fields use the medium radius. Task rows and dialog surfaces use the large radius. Status badges use the full radius. Essential control boundaries use Control Rule Line; decorative row dividers use Rule Line.
+Buttons and fields use the medium radius. Task rows, Collection rows, dialogs, and toasts use the large radius. Status badges use the full radius. Essential control boundaries use Control Rule Line. Decorative row dividers use Rule Line.
 
 ## Components
 
@@ -206,8 +207,8 @@ Buttons and fields use the medium radius. Task rows and dialog surfaces use the 
 
 ### Navigation
 
-- **Style:** Top-right route navigation uses the same button vocabulary as filters. The active route is a primary button; inactive routes are secondary buttons. Icons are 16px lucide strokes and sit before the label.
-- **Mobile Treatment:** Navigation wraps naturally below the title. Do not introduce a drawer or sidebar for the current two-route structure.
+- Manage Collections links to `/collections` immediately before Tasks, followed by Archive. Route links use the same button styles as filters. The active link uses the primary style and `aria-current="page"`. Inactive links use the secondary style. Place 16px Lucide icons before labels where used.
+- On mobile, the links wrap below the title.
 - **Task Sort:** Keep one native select. Apply customizable-select styling through CSS feature queries, preserving keyboard and fallback behavior.
 
 ### Task Row
@@ -215,6 +216,18 @@ Buttons and fields use the medium radius. Task rows and dialog surfaces use the 
 - **Structure:** 44px state toggle, flexible text column, trailing 44px icon actions. Rows wrap on small screens and keep actions grouped.
 - **Loading:** Use skeletons on the first load only. Preserve rows during refresh, expose the busy state, and keep the existing error/retry feedback.
 - **State:** Completed rows show a filled teal check button. Active rows show an empty white check button with teal hover. Past due rows use Rose Wash across the full row, never a colored side stripe.
+
+### Collection management
+
+- Place the labeled Collection name field and primary Create Collection action in a toolbar above the list. The controls sit side by side from 640px and stack on smaller screens.
+- Give each Collection one bordered row in a semantic list. Use the Task row's Paper Surface, Rule Line border, 8px radius, and 12px padding. Show the Collection name and Owner. At 768px and above, place actions beside the text. On smaller screens, place them below. Private shows a lock and an "Only you" label.
+- The row's Members button opens a native modal. Load the roster on open, and show the Add Member form inside the dialog for the Owner. Move focus to the dialog heading on open and return it to the Members button on close. Support Escape and a labeled close button.
+
+### Toasts
+
+Show a bottom-right toast after the server confirms Collection creation, renaming, or adding a Member. Use an informational toast when the User is already a Member. Place member toasts above the open dialog and keep them within its focus scope. Keep errors near the control that needs attention.
+
+Use a polite status region for toast messages and keep focus on the current control. Provide a dismiss button and auto-dismiss after six seconds without hover or focus. Toasts float above the layout so they leave row positions stable.
 
 ## Do's and Don'ts
 
