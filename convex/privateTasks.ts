@@ -1,22 +1,25 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { mergedStream, stream } from "convex-helpers/server/stream";
 import { ConvexError, v } from "convex/values";
 import { canChangeTaskState, editTaskFields, normalizeTaskDraft } from "../src/domain/task";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
-import {
-  ensurePrivateCollection,
-  findPrivateCollection,
-  requireIdentity,
-} from "./model/privateCollection";
+import { ensurePrivateCollection, requireIdentity } from "./model/privateCollection";
 import { requireTaskRevision, taskRevision } from "./model/taskRevision";
-import { taskFields, taskState } from "./schema";
+import schema, { taskFields, taskState } from "./schema";
+import { accessibleCollections, requireCollectionAccess } from "./model/collectionAccess";
 
 const editableFields = {
   title: taskFields.title,
   note: v.optional(taskFields.note),
   dueDate: v.optional(taskFields.dueDate),
 };
-const taskResult = v.object({ id: v.id("tasks"), ...taskFields, revision: v.number() });
+const taskResult = v.object({
+  id: v.id("tasks"),
+  ...taskFields,
+  collectionId: v.id("collections"),
+  revision: v.number(),
+});
 const expectedRevision = v.number();
 const emptyPage = { page: [], isDone: true, continueCursor: "" };
 
@@ -30,12 +33,13 @@ export const provision = mutation({
 });
 
 export const create = mutation({
-  args: editableFields,
+  args: { ...editableFields, collectionId: v.id("collections") },
   returns: v.id("tasks"),
   handler: async (ctx, args) => {
     const identity = await requireIdentity(ctx);
     const fields = normalizeTaskDraft(args);
-    const collectionId = await ensurePrivateCollection(ctx, identity);
+    const { collectionId } = args;
+    await requireCollectionAccess(ctx, identity, collectionId);
     const now = new Date().toISOString();
     return ctx.db.insert("tasks", {
       ...fields,
@@ -48,11 +52,11 @@ export const create = mutation({
   },
 });
 
-async function requirePrivateTask(ctx: MutationCtx | QueryCtx, taskId: Id<"tasks">) {
-  const collection = await findPrivateCollection(ctx, await requireIdentity(ctx));
+async function requireAccessibleTask(ctx: MutationCtx | QueryCtx, taskId: Id<"tasks">) {
+  const identity = await requireIdentity(ctx);
   const task = await ctx.db.get("tasks", taskId);
-  if (task && task.collectionId !== collection?._id) throw new ConvexError("Task access denied.");
   if (!task) throw new ConvexError("Task not found.");
+  await requireCollectionAccess(ctx, identity, task.collectionId);
   return task;
 }
 
@@ -60,7 +64,7 @@ export const edit = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, fields: v.object(editableFields).partial() },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, fields }) => {
-    const task = await requirePrivateTask(ctx, taskId);
+    const task = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
     await ctx.db.patch("tasks", taskId, {
       ...editTaskFields(task, fields),
@@ -75,7 +79,7 @@ export const move = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, state: taskState },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, state }) => {
-    const task = await requirePrivateTask(ctx, taskId);
+    const task = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
     if (canChangeTaskState(task.taskState, state)) {
       await ctx.db.patch("tasks", taskId, {
@@ -92,7 +96,7 @@ export const remove = mutation({
   args: { taskId: v.id("tasks"), expectedRevision },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision }) => {
-    requireTaskRevision(await requirePrivateTask(ctx, taskId), expectedRevision);
+    requireTaskRevision(await requireAccessibleTask(ctx, taskId), expectedRevision);
     await ctx.db.delete("tasks", taskId);
     return null;
   },
@@ -102,13 +106,14 @@ export const get = query({
   args: { taskId: v.id("tasks"), refresh: v.optional(v.number()) },
   returns: v.union(taskResult, v.null()),
   handler: async (ctx, { taskId }) => {
-    const collection = await findPrivateCollection(ctx, await requireIdentity(ctx));
+    const identity = await requireIdentity(ctx);
     const task = await ctx.db.get("tasks", taskId);
     if (!task) return null;
-    if (task.collectionId !== collection?._id) throw new ConvexError("Task access denied.");
+    await requireCollectionAccess(ctx, identity, task.collectionId);
     const { _id, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
     return {
       id: _id,
+      collectionId: task.collectionId,
       title,
       note,
       dueDate,
@@ -143,57 +148,75 @@ export const list = query({
     ctx,
     { paginationOpts, state = "Active", sort = "Newest", filter = "All", today = "", undated },
   ) => {
-    const collection = await findPrivateCollection(ctx, await requireIdentity(ctx));
-    if (!collection) return emptyPage;
-
-    const { _id: collectionId } = collection;
+    const collections = await accessibleCollections(ctx, await requireIdentity(ctx));
+    if (!collections.length) return emptyPage;
     const orderBy = state === "Completed" ? "Recently Modified" : sort;
     if (undated && (orderBy !== "By Due Date" || filter !== "All")) return emptyPage;
 
-    const tasks = ctx.db.query("tasks");
-    let ordered;
-    if (orderBy === "By Due Date") {
-      ordered = tasks
-        .withIndex("by_collectionId_and_taskState_and_dueDate_and_createdDate", (q) => {
-          const scoped = q.eq("collectionId", collectionId).eq("taskState", state);
-          if (undated) return scoped.eq("dueDate", null);
-          if (filter === "Due Today") return scoped.eq("dueDate", today);
-          const dated = scoped.gt("dueDate", null);
-          return filter === "Past Due" ? dated.lt("dueDate", today) : dated;
-        })
-        .order(undated ? "desc" : "asc");
-    } else {
-      ordered = tasks
-        .withIndex(
-          orderBy === "Recently Modified"
-            ? "by_collectionId_and_taskState_and_modifiedDate"
-            : "by_collectionId_and_taskState_and_createdDate",
-          (q) => q.eq("collectionId", collectionId).eq("taskState", state),
-        )
-        .order(orderBy === "Oldest" ? "asc" : "desc");
-    }
-
-    // A due date range and a separate sort field cannot both lead the index.
-    // In this case, filter within the ordered Collection and cap each scan.
-    const needsDateFilter = orderBy !== "By Due Date" && filter !== "All";
-    const result = needsDateFilter
-      ? await ordered
-          .filter((q) =>
-            filter === "Due Today"
-              ? q.eq(q.field("dueDate"), today)
-              : q.and(q.neq(q.field("dueDate"), null), q.lt(q.field("dueDate"), today)),
-          )
-          .paginate({
-            ...paginationOpts,
-            maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? 1024, 1024),
+    const streams = collections.map(({ _id: collectionId }) => {
+      const tasks = stream(ctx.db, schema).query("tasks");
+      let ordered;
+      if (orderBy === "By Due Date") {
+        ordered = tasks
+          .withIndex("by_collectionId_and_taskState_and_dueDate_and_createdDate", (q) => {
+            const scoped = q.eq("collectionId", collectionId).eq("taskState", state);
+            if (undated) return scoped.eq("dueDate", null);
+            if (filter === "Due Today") return scoped.eq("dueDate", today);
+            const dated = scoped.gt("dueDate", null);
+            return filter === "Past Due" ? dated.lt("dueDate", today) : dated;
           })
-      : await ordered.paginate(paginationOpts);
+          .order(undated ? "desc" : "asc");
+      } else {
+        ordered = tasks
+          .withIndex(
+            orderBy === "Recently Modified"
+              ? "by_collectionId_and_taskState_and_modifiedDate"
+              : "by_collectionId_and_taskState_and_createdDate",
+            (q) => q.eq("collectionId", collectionId).eq("taskState", state),
+          )
+          .order(orderBy === "Oldest" ? "asc" : "desc");
+      }
+
+      return ordered;
+    });
+    const orderFields =
+      orderBy === "By Due Date" && !undated
+        ? ["dueDate", "createdDate", "_creationTime", "_id"]
+        : [
+            orderBy === "Recently Modified" ? "modifiedDate" : "createdDate",
+            "_creationTime",
+            "_id",
+          ];
+    let ordered = mergedStream(streams, orderFields);
+    // When sorting by a different field, bound the due-date post-filter scan.
+    if (orderBy !== "By Due Date" && filter !== "All") {
+      ordered = ordered.filterWith(async (task) =>
+        filter === "Due Today"
+          ? task.dueDate === today
+          : task.dueDate !== null && task.dueDate < today,
+      );
+    }
+    const result = await ordered.paginate({
+      ...paginationOpts,
+      maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? 1024, 1024),
+    });
 
     return {
       ...result,
       page: result.page.map(
-        ({ _id, title, note, dueDate, taskState, createdDate, modifiedDate, revision }) => ({
+        ({
+          _id,
+          collectionId,
+          title,
+          note,
+          dueDate,
+          taskState,
+          createdDate,
+          modifiedDate,
+          revision,
+        }) => ({
           id: _id,
+          collectionId,
           revision: taskRevision({ revision }),
           title,
           note,

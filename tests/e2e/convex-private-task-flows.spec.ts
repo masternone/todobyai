@@ -62,9 +62,10 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
   let holdResponses = false;
   const heldResponses: Array<{ socket: WebSocketRoute; message: string | Buffer }> = [];
   async function openTasks(interceptSocket = false) {
-    const context = await browser.newContext({ baseURL });
+    const context = await browser.newContext({ baseURL, hasTouch: true });
     contexts.push(context);
     const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
     if (interceptSocket) {
       await page.routeWebSocket(
         (url) => url.protocol === "ws:" && url.port === "3210",
@@ -131,6 +132,110 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
       signIn(otherSession, alice),
       signIn(bobPage, bob),
     ]);
+
+    // Collection management is directly before Tasks in keyboard and visual order.
+    const manage = alicePage.getByRole("button", { name: "Manage Collections", exact: true });
+    await manage.focus();
+    await alicePage.keyboard.press("Tab");
+    await expect(alicePage.getByRole("link", { name: "Tasks", exact: true })).toBeFocused();
+    await manage.click();
+    const management = alicePage.getByRole("region", { name: "Manage Collections" });
+    await expect(management.getByRole("heading", { name: "Manage Collections" })).toBeFocused();
+    await expect(management.getByText("Protected Private Collection")).toBeVisible();
+    await management.getByRole("textbox", { name: "Collection name (required)" }).fill("Groceries");
+    await management.getByRole("button", { name: "Create Collection", exact: true }).click();
+    await expect(management.getByRole("heading", { name: "Groceries", exact: true })).toBeVisible();
+    await management.getByRole("textbox", { name: "Collection name (required)" }).fill("Groceries");
+    await management.getByRole("button", { name: "Create Collection", exact: true }).click();
+    await expect(management.getByRole("alert")).toHaveText(
+      "You already own a Collection with this name.",
+    );
+    await alicePage.getByRole("button", { name: "Add Task" }).click();
+    const collectionComposer = alicePage.getByRole("dialog", { name: "Add Task" });
+    const destination = collectionComposer.getByRole("combobox", { name: "Collection (required)" });
+    await expect(destination.locator("option:checked")).toHaveText("Private");
+    await expect(destination).toHaveAttribute("required", "");
+    await destination.selectOption({ label: "Groceries" });
+    await destination.focus();
+    await alicePage.keyboard.press("Tab");
+    await expect(collectionComposer.getByRole("textbox", { name: "Title" })).toBeFocused();
+    const groceriesTask = "Apples for the family";
+    await collectionComposer.getByRole("textbox", { name: "Title" }).fill(groceriesTask);
+    await alicePage.screenshot({ path: "/tmp/todobyai-collections-qa/composer-desktop.png" });
+    await collectionComposer.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(collectionComposer).toBeHidden();
+    await expect(taskRow(otherSession, groceriesTask)).toBeVisible();
+    await expect(taskRow(bobPage, groceriesTask)).toHaveCount(0);
+    const badge = taskRow(alicePage, groceriesTask).locator("summary");
+    const ownerInfo = taskRow(alicePage, groceriesTask).getByText(/^Owner: todo-e2e-/);
+    await badge.hover();
+    await expect(ownerInfo).toBeVisible();
+    await alicePage.keyboard.press("Escape");
+    await expect(ownerInfo).toBeHidden();
+    // Dismissal persists until both hover and focus leave the badge.
+    await badge.focus();
+    await expect(ownerInfo).toBeHidden();
+    await alicePage.mouse.move(0, 0);
+    await expect(ownerInfo).toBeHidden();
+    await manage.focus();
+    await badge.focus();
+    await expect(ownerInfo).toBeVisible();
+    await alicePage.keyboard.press("Escape");
+    await expect(ownerInfo).toBeHidden();
+    await expect(badge).toBeFocused();
+    await alicePage.keyboard.press("Enter");
+    await expect(ownerInfo).toBeVisible();
+    await alicePage.keyboard.press("Enter");
+    // Keep the other session's composer open while renaming to check its live choices.
+    await otherSession.getByRole("button", { name: "Add Task" }).click();
+    const otherComposer = otherSession.getByRole("dialog", { name: "Add Task" });
+    await management.getByRole("button", { name: "Rename Groceries", exact: true }).press("Enter");
+    await management
+      .getByRole("textbox", { name: "New name for Groceries (required)" })
+      .fill("Family food");
+    await management.getByRole("button", { name: "Save name", exact: true }).click();
+    await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
+    await expect(
+      otherComposer
+        .getByRole("combobox", { name: "Collection (required)" })
+        .locator("option")
+        .filter({ hasText: "Family food" }),
+    ).toHaveCount(1);
+    await otherComposer.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(taskRow(otherSession, groceriesTask).locator("summary")).toContainText(
+      "Family food",
+    );
+    await management.getByRole("button", { name: "Rename Family food", exact: true }).click();
+    await expect(
+      management.getByRole("textbox", { name: "New name for Family food (required)" }),
+    ).toBeFocused();
+    await management.getByRole("button", { name: "Cancel rename", exact: true }).click();
+    await expect(
+      management.getByRole("button", { name: "Rename Family food", exact: true }),
+    ).toBeFocused();
+    await alicePage.screenshot({
+      path: "/tmp/todobyai-collections-qa/management-desktop.png",
+      fullPage: true,
+    });
+    await alicePage.setViewportSize({ width: 390, height: 844 });
+    await alicePage.screenshot({
+      path: "/tmp/todobyai-collections-qa/management-mobile.png",
+      fullPage: true,
+    });
+    expect(await alicePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await taskRow(alicePage, groceriesTask).locator("summary").tap();
+    await expect(taskRow(alicePage, groceriesTask).getByText(/^Owner: todo-e2e-/)).toBeVisible();
+    await alicePage.setViewportSize({ width: 1280, height: 800 });
+    await manage.click();
+    await taskRow(alicePage, groceriesTask).getByRole("button", { name: "Archive Task" }).click();
+    await alicePage.getByRole("link", { name: "Archive", exact: true }).click();
+    await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
+    await taskRow(alicePage, groceriesTask).getByRole("button", { name: "Delete Task" }).click();
+    await deleteDialog(alicePage).getByRole("button", { name: "Delete Task" }).click();
+    await expect(taskRow(alicePage, groceriesTask)).toHaveCount(0);
+    await alicePage.getByRole("link", { name: "Tasks", exact: true }).click();
 
     const title = `Buy apples ${randomUUID()}`;
     await createTask(alicePage, title, "Six for the pie", "2026-12-05");
