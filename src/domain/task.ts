@@ -42,52 +42,56 @@ export function createTask(input: {
   dueDate?: string | null;
   now: string;
 }): Task {
-  const title = input.title.trim();
-  if (!title) {
-    throw new Error("Title is required.");
-  }
-
   return {
     id: input.id,
     ownerUserId: input.ownerUserId,
-    title,
-    note: normalizeNote(input.note),
-    dueDate: normalizeDueDate(input.dueDate),
+    ...normalizeTaskDraft(input),
     createdDate: input.now,
     modifiedDate: input.now,
     taskState: "Active",
   };
 }
 
+export function normalizeTaskDraft(input: EditableTaskFields & { title: string }) {
+  const title = input.title.trim();
+  if (!title) {
+    throw new Error("Title is required.");
+  }
+  return { title, note: normalizeNote(input.note), dueDate: normalizeDueDate(input.dueDate) };
+}
+
 export function editTask(task: Task, fields: EditableTaskFields, now: string): Task {
+  return { ...task, ...editTaskFields(task, fields), modifiedDate: now };
+}
+
+export function editTaskFields(
+  task: Pick<Task, "title" | "note" | "dueDate">,
+  fields: EditableTaskFields,
+) {
   const nextTitle = fields.title === undefined ? task.title : fields.title.trim();
   if (!nextTitle) {
     throw new Error("Title is required.");
   }
 
   return {
-    ...task,
     title: nextTitle,
     note: fields.note === undefined ? task.note : normalizeNote(fields.note),
     dueDate: fields.dueDate === undefined ? task.dueDate : normalizeDueDate(fields.dueDate),
-    modifiedDate: now,
   };
 }
 
 export function changeTaskState(task: Task, nextState: TaskState, now: string): Task {
-  if (task.taskState === nextState) {
-    return task;
-  }
+  return canChangeTaskState(task.taskState, nextState)
+    ? { ...task, taskState: nextState, modifiedDate: now }
+    : task;
+}
 
-  if (!allowedTransitions[task.taskState].includes(nextState)) {
-    throw new Error(`Cannot move Task from ${task.taskState} to ${nextState}.`);
+export function canChangeTaskState(current: TaskState, next: TaskState): boolean {
+  if (current === next) return false;
+  if (!allowedTransitions[current].includes(next)) {
+    throw new Error(`Cannot move Task from ${current} to ${next}.`);
   }
-
-  return {
-    ...task,
-    taskState: nextState,
-    modifiedDate: now,
-  };
+  return true;
 }
 
 export function isPastDue(task: Pick<Task, "dueDate">, today: string): boolean {
