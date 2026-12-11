@@ -24,6 +24,7 @@ import {
   type TaskActions,
   type TaskDraftFields,
   type TaskViewName,
+  type TaskViewSort,
   type TaskViewSnapshot,
   useTaskAppState,
 } from "./taskAppState";
@@ -90,9 +91,20 @@ function TaskSurfaceForUser({
 
 export function useTaskViewControls(view: TaskViewName) {
   const [filter, setFilter] = useState<TaskFilter>("All");
-  const [sort, setSort] = useState<TaskSort>(() => defaultTaskSort(view));
+  const [collectionFilter, setCollectionFilter] = useState("");
+  const [sort, setSort] = useState<TaskViewSort>(() => defaultTaskSort(view));
   const [showCompleted, setShowCompleted] = useState(false);
-  return { view, filter, setFilter, sort, setSort, showCompleted, setShowCompleted };
+  return {
+    view,
+    filter,
+    setFilter,
+    collectionFilter,
+    setCollectionFilter,
+    sort,
+    setSort,
+    showCompleted,
+    setShowCompleted,
+  };
 }
 
 export type TaskViewControls = ReturnType<typeof useTaskViewControls>;
@@ -107,6 +119,7 @@ export function TaskView({
   onRetry,
   today,
   changesDisabled = false,
+  displayControlsDisabled = changesDisabled,
   actionNotice,
   connectionMessage,
   editedTask,
@@ -115,6 +128,7 @@ export function TaskView({
   controls: TaskViewControls;
   collections?: CollectionChoice[];
   changesDisabled?: boolean;
+  displayControlsDisabled?: boolean;
   actionNotice?: string;
   connectionMessage?: string;
   editedTask?: TaskListItem | null;
@@ -132,7 +146,10 @@ export function TaskView({
     setEditingTask(null);
     onEditTaskChange?.(null);
   }
-  const { view, showCompleted } = controls;
+  const { view, showCompleted, collectionFilter } = controls;
+  const collectionUnavailable = Boolean(
+    collectionFilter && collections && !collections.some(({ id }) => id === collectionFilter),
+  );
   const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -227,20 +244,41 @@ export function TaskView({
           message={connectionMessage}
           disabled={changesDisabled}
           draft={composer.draft}
-          onAdd={actions.addTask}
+          onAdd={async (input) => {
+            await actions.addTask(input);
+            const destination = collections?.find(({ id }) => id === input.collectionId);
+            if (destination && collections) {
+              const label = collectionLabel(destination, collections);
+              const outsideFilter =
+                collectionFilter && destination.id !== collectionFilter
+                  ? " It’s outside the current Collection Filter."
+                  : "";
+              toast.notify({
+                kind: "success",
+                message: `Created Task in ${label}.${outsideFilter}`,
+              });
+            }
+          }}
           onCancel={composer.cancel}
           onChange={composer.updateDraft}
           onClose={composer.requestClose}
           onCreated={composer.created}
         />
       ) : null}
-      <fieldset disabled={changesDisabled} className="min-w-0">
+      <fieldset disabled={displayControlsDisabled} className="min-w-0">
         <TaskSurfaceControls
           controls={controls}
+          collections={collections}
+          collectionUnavailable={collectionUnavailable}
           addDisabled={isLoading || !actions || changesDisabled}
           onAdd={composer.openNew}
         />
       </fieldset>
+      {collectionUnavailable ? (
+        <p id="collection-filter-status" className="mb-4 text-ink-muted" role="status">
+          This Collection is no longer available. Choose another Collection or All Collections.
+        </p>
+      ) : null}
       {error ? <TaskReadError message={error} pending={isLoading} onRetry={onRetry} /> : null}
       {sections.map((state) => {
         const list = lists[state];
@@ -248,7 +286,11 @@ export function TaskView({
         return (
           <TaskList
             {...list}
-            emptyText={emptyListText[state]}
+            emptyText={
+              state === "Archived" && collectionFilter
+                ? "No archived tasks in this Collection."
+                : emptyListText[state]
+            }
             key={state}
             title={state}
             today={today}
@@ -307,7 +349,7 @@ export function TaskView({
           }}
         />
       ) : null}
-      {moveToCollection ? <Toast notice={toast.notice} dismiss={toast.dismiss} /> : null}
+      {collections ? <Toast notice={toast.notice} dismiss={toast.dismiss} /> : null}
       <ConfirmationDialog
         statusMessage={connectionMessage}
         confirmDisabled={changesDisabled}
@@ -330,7 +372,8 @@ export function TaskView({
 function useLibSqlTaskView(controls: TaskViewControls, initialTasks: TaskViewSnapshot | null) {
   const { addTask, deleteTask, listArchivedTasks, listMainViewTasks, moveTask, today, updateTask } =
     useTaskAppState();
-  const { view, filter, sort } = controls;
+  const { view, filter } = controls;
+  const sort = controls.sort === "By Collection" ? defaultTaskSort(view) : controls.sort;
   const [queryState, setQueryState] = useState<{
     archivedTasks: Task[];
     error: { message: string; afterWrite: boolean } | null;
@@ -479,20 +522,41 @@ function TaskReadError({
 
 function TaskSurfaceControls({
   controls,
+  collections,
+  collectionUnavailable,
   addDisabled,
   onAdd,
 }: {
   controls: TaskViewControls;
+  collections?: CollectionChoice[];
+  collectionUnavailable: boolean;
   addDisabled: boolean;
   onAdd: () => void;
 }) {
+  const selects = (
+    <>
+      {collections ? (
+        <CollectionFilterSelect
+          collections={collections}
+          unavailable={collectionUnavailable}
+          value={controls.collectionFilter}
+          onChange={controls.setCollectionFilter}
+        />
+      ) : null}
+      <TaskSortSelect
+        includeCollectionSort={Boolean(collections)}
+        value={controls.sort}
+        onChange={controls.setSort}
+      />
+    </>
+  );
   if (controls.view === "Archive") {
     return (
       <section
-        className="my-4 mb-7 grid gap-3 md:flex md:items-end md:justify-end"
+        className="my-4 mb-7 grid gap-3 sm:flex sm:items-end sm:justify-end"
         aria-label="Archive controls"
       >
-        <TaskSortSelect value={controls.sort} onChange={controls.setSort} />
+        {selects}
       </section>
     );
   }
@@ -506,7 +570,7 @@ function TaskSurfaceControls({
         value={controls.filter}
         onChange={controls.setFilter}
       />
-      <TaskSortSelect value={controls.sort} onChange={controls.setSort} />
+      {selects}
       <label className="relative inline-flex min-h-11 cursor-pointer items-center gap-2 font-semibold text-ink-muted">
         <input
           checked={controls.showCompleted}
@@ -969,23 +1033,68 @@ function SegmentedControl<T extends string>({
 }
 
 function TaskSortSelect({
+  includeCollectionSort,
   value,
   onChange,
 }: {
-  value: TaskSort;
-  onChange: (value: TaskSort) => void;
+  includeCollectionSort: boolean;
+  value: TaskViewSort;
+  onChange: (value: TaskViewSort) => void;
 }) {
   return (
     <TaskSelect
       label="Task Sort"
-      labelClassName="task-sort-select"
+      labelClassName="task-list-select"
       displayValue={value}
       value={value}
-      onChange={(event) => onChange(event.target.value as TaskSort)}
+      onChange={(event) => onChange(event.target.value as TaskViewSort)}
     >
       {sorts.map((item) => (
         <option key={item} value={item}>
           {item}
+        </option>
+      ))}
+      {includeCollectionSort ? <option>By Collection</option> : null}
+    </TaskSelect>
+  );
+}
+
+function CollectionFilterSelect({
+  collections,
+  unavailable,
+  value,
+  onChange,
+}: {
+  collections: CollectionChoice[];
+  unavailable: boolean;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const selected = collections.find(({ id }) => id === value);
+  const displayValue = selected
+    ? collectionLabel(selected, collections)
+    : unavailable
+      ? "Collection unavailable"
+      : "All Collections";
+  return (
+    <TaskSelect
+      aria-describedby={unavailable ? "collection-filter-status" : undefined}
+      label="Collection Filter"
+      labelClassName="task-list-select"
+      displayValue={displayValue}
+      title={displayValue}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">All Collections</option>
+      {unavailable ? (
+        <option value={value} disabled>
+          Collection unavailable
+        </option>
+      ) : null}
+      {collections.map((collection) => (
+        <option key={collection.id} value={collection.id}>
+          {collectionLabel(collection, collections)}
         </option>
       ))}
     </TaskSelect>

@@ -1,9 +1,10 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import { mergedStream, stream } from "convex-helpers/server/stream";
+import { mergedStream, SingletonStream, stream } from "convex-helpers/server/stream";
 import { ConvexError, v } from "convex/values";
 import {
   canChangeTaskState,
   editTaskFields,
+  matchesTaskFilter,
   normalizeTaskDraft,
   taskCollectionMoveErrors,
 } from "../src/domain/task";
@@ -177,6 +178,7 @@ export const list = query({
     paginationOpts: paginationOptsValidator,
     // Refresh the subscription on reconnect before writes resume.
     refresh: v.optional(v.number()),
+    collectionId: v.optional(v.id("collections")),
     state: v.optional(taskState),
     sort: v.optional(
       v.union(
@@ -184,6 +186,7 @@ export const list = query({
         v.literal("Oldest"),
         v.literal("Recently Modified"),
         v.literal("By Due Date"),
+        v.literal("By Collection"),
       ),
     ),
     filter: v.optional(v.union(v.literal("All"), v.literal("Past Due"), v.literal("Due Today"))),
@@ -193,18 +196,29 @@ export const list = query({
   returns: paginationResultValidator(taskResult),
   handler: async (
     ctx,
-    { paginationOpts, state = "Active", sort = "Newest", filter = "All", today = "", undated },
+    {
+      paginationOpts,
+      state = "Active",
+      sort = "Newest",
+      filter = "All",
+      today = "",
+      undated,
+      collectionId,
+    },
   ) => {
     const { collections } = await accessibleCollections(ctx, await requireIdentity(ctx));
-    if (!collections.length) return emptyPage;
-    const orderBy = state === "Completed" ? "Recently Modified" : sort;
+    const selected = collectionId
+      ? collections.filter(({ _id }) => _id === collectionId)
+      : collections;
+    if (!selected.length) return emptyPage;
+    const orderBy =
+      state === "Completed" ? "Recently Modified" : sort === "By Collection" ? "Newest" : sort;
     if (undated && (orderBy !== "By Due Date" || filter !== "All")) return emptyPage;
 
-    const streams = collections.map(({ _id: collectionId }) => {
+    function tasksInCollection(collectionId: Id<"collections">) {
       const tasks = stream(ctx.db, schema).query("tasks");
-      let ordered;
       if (orderBy === "By Due Date") {
-        ordered = tasks
+        return tasks
           .withIndex("by_collectionId_and_taskState_and_dueDate_and_createdDate", (q) => {
             const scoped = q.eq("collectionId", collectionId).eq("taskState", state);
             if (undated) return scoped.eq("dueDate", null);
@@ -213,19 +227,16 @@ export const list = query({
             return filter === "Past Due" ? dated.lt("dueDate", today) : dated;
           })
           .order(undated ? "desc" : "asc");
-      } else {
-        ordered = tasks
-          .withIndex(
-            orderBy === "Recently Modified"
-              ? "by_collectionId_and_taskState_and_modifiedDate"
-              : "by_collectionId_and_taskState_and_createdDate",
-            (q) => q.eq("collectionId", collectionId).eq("taskState", state),
-          )
-          .order(orderBy === "Oldest" ? "asc" : "desc");
       }
-
-      return ordered;
-    });
+      return tasks
+        .withIndex(
+          orderBy === "Recently Modified"
+            ? "by_collectionId_and_taskState_and_modifiedDate"
+            : "by_collectionId_and_taskState_and_createdDate",
+          (q) => q.eq("collectionId", collectionId).eq("taskState", state),
+        )
+        .order(orderBy === "Oldest" ? "asc" : "desc");
+    }
     const orderFields =
       orderBy === "By Due Date" && !undated
         ? ["dueDate", "createdDate", "_creationTime", "_id"]
@@ -234,14 +245,31 @@ export const list = query({
             "_creationTime",
             "_id",
           ];
-    let ordered = mergedStream(streams, orderFields);
+    let ordered;
+    if (sort === "By Collection") {
+      const alphabetical = [...selected].sort(
+        (a, b) => a.name.localeCompare(b.name, "en") || a._id.localeCompare(b._id, "en"),
+      );
+      // The outer and inner streams must both descend. Negative positions put A-Z
+      // Collections first while the Task indexes provide newest-first dates.
+      const groupFields = ["collectionOrder", "_creationTime", "_id"];
+      const groups = alphabetical.map((collection, index) => {
+        const key = [0 - index, collection._creationTime, collection._id];
+        return new SingletonStream(collection, "desc", groupFields, key, key);
+      });
+      ordered = mergedStream(groups, groupFields).flatMap(
+        async ({ _id }) => tasksInCollection(_id),
+        ["collectionId", "taskState", ...orderFields],
+      );
+    } else {
+      ordered = mergedStream(
+        selected.map(({ _id }) => tasksInCollection(_id)),
+        orderFields,
+      );
+    }
     // When sorting by a different field, bound the due-date post-filter scan.
     if (orderBy !== "By Due Date" && filter !== "All") {
-      ordered = ordered.filterWith(async (task) =>
-        filter === "Due Today"
-          ? task.dueDate === today
-          : task.dueDate !== null && task.dueDate < today,
-      );
+      ordered = ordered.filterWith(async (task) => matchesTaskFilter(task, filter, today));
     }
     const result = await ordered.paginate({
       ...paginationOpts,

@@ -33,6 +33,105 @@ async function privateId(client: ReturnType<typeof setup>["alice"]) {
 }
 
 describe("Private Tasks", () => {
+  it("paginates by Collection and keeps duplicate names and Task States distinct", async () => {
+    const { alice, bob, backend } = setup();
+    const alicePrivate = await privateId(alice);
+    await privateId(bob);
+    const aliceShared = await alice.mutation(api.collections.create, { name: "Supplies" });
+    const bobShared = await bob.mutation(api.collections.create, { name: "Supplies" });
+    const today = "2026-12-11";
+    const yesterday = "2026-12-10";
+    const member = await backend.run((ctx) =>
+      ctx.db.insert("collectionMembers", {
+        collectionId: bobShared,
+        issuer,
+        clerkUserId: "alice",
+        email: "alice@example.test",
+      }),
+    );
+    const sortedGroups = [aliceShared, bobShared].sort((a, b) => a.localeCompare(b, "en"));
+    const list = (
+      options: Omit<FunctionArgs<typeof api.privateTasks.list>, "paginationOpts">,
+      cursor: string | null = null,
+      numItems = 50,
+    ) => alice.query(api.privateTasks.list, { ...options, paginationOpts: { numItems, cursor } });
+
+    for (const state of ["Active", "Completed", "Archived"] as const) {
+      const taskIds = await backend.run(async (ctx) =>
+        Promise.all(
+          [alicePrivate, ...sortedGroups].map(async (collectionId) => {
+            const base = { collectionId, taskState: state, note: null };
+            const older = await ctx.db.insert("tasks", {
+              ...base,
+              title: "Older",
+              createdDate: "2026-11-01T00:00:00.000Z",
+              modifiedDate: "2026-12-11T00:00:00.000Z",
+              dueDate: today,
+            });
+            const newer = await ctx.db.insert("tasks", {
+              ...base,
+              title: "Newer",
+              createdDate: "2026-12-01T00:00:00.000Z",
+              modifiedDate: "2026-12-01T00:00:00.000Z",
+              dueDate: yesterday,
+            });
+            return { older, newer };
+          }),
+        ),
+      );
+      const options = { state, sort: "By Collection" } as const;
+      const expected = taskIds.flatMap(({ older, newer }) =>
+        state === "Completed" ? [older, newer] : [newer, older],
+      );
+      const first = await list(options, null, 1);
+      const second = await list(options, first.continueCursor, 2);
+      const last = await list(options, second.continueCursor);
+      expect([...first.page, ...second.page, ...last.page].map(({ id }) => id)).toEqual(expected);
+      expect(last.isDone).toBe(true);
+      if (state !== "Archived") {
+        for (const [filter, key] of [
+          ["Past Due", "newer"],
+          ["Due Today", "older"],
+        ] as const) {
+          const filtered = await list({ ...options, collectionId: sortedGroups[0], filter, today });
+          expect(filtered.page.map(({ id }) => id)).toEqual([taskIds[1][key]]);
+        }
+      }
+      const scoped = await list({ ...options, collectionId: sortedGroups[1] });
+      expect(scoped.page.map(({ id }) => id)).toEqual(expected.slice(-2));
+    }
+
+    // Other Completed sorts still interleave Collections by Modified Date.
+    const completed = await list({ state: "Completed", sort: "Oldest" });
+    expect(completed.page.map(({ title }) => title)).toEqual([
+      "Older",
+      "Older",
+      "Older",
+      "Newer",
+      "Newer",
+      "Newer",
+    ]);
+    const byCollection = { sort: "By Collection" } as const;
+    const originalFirstPage = await list(byCollection, null, 3);
+    await bob.mutation(api.collections.rename, { collectionId: bobShared, name: "Aisle" });
+    const refreshedFirstPage = await alice.query(api.privateTasks.list, {
+      ...byCollection,
+      paginationOpts: { numItems: 3, cursor: null, endCursor: originalFirstPage.continueCursor },
+    });
+    const refreshedSecondPage = await list(byCollection, originalFirstPage.continueCursor);
+    expect(
+      [...refreshedFirstPage.page, ...refreshedSecondPage.page].map(
+        ({ collectionId }) => collectionId,
+      ),
+    ).toEqual([bobShared, bobShared, alicePrivate, alicePrivate, aliceShared, aliceShared]);
+
+    await backend.run((ctx) => ctx.db.delete("collectionMembers", member));
+    expect((await list({ collectionId: bobShared })).page).toEqual([]);
+    expect(
+      (await list({ sort: "By Collection" })).page.map(({ collectionId }) => collectionId),
+    ).toEqual([alicePrivate, alicePrivate, aliceShared, aliceShared]);
+  });
+
   it("captures an Active Task and normalizes the same fields as libSQL", async () => {
     const { alice, aliceOtherSession } = setup();
     const id = await alice.mutation(api.privateTasks.create, {
@@ -108,7 +207,7 @@ describe("Private Tasks", () => {
     expect(tasks[0].collectionId).toBe(collections[0]._id);
   });
 
-  it("paginates only the caller's Private Tasks and rejects client-supplied ownership", async () => {
+  it("paginates only the caller's Private Tasks and ignores inaccessible Collection filters", async () => {
     const { alice, bob, backend } = setup();
     const aliceFirst = await alice.mutation(api.privateTasks.create, {
       collectionId: await privateId(alice),
@@ -136,13 +235,9 @@ describe("Private Tasks", () => {
       bobTask,
     ]);
 
-    await expect(
-      bob.query(api.privateTasks.list, {
-        ...firstPage,
-        // @ts-expect-error The caller cannot select another Collection.
-        collectionId,
-      }),
-    ).rejects.toThrow();
+    expect((await bob.query(api.privateTasks.list, { ...firstPage, collectionId })).page).toEqual(
+      [],
+    );
     await expect(
       bob.mutation(api.privateTasks.create, {
         title: "Forged destination",
