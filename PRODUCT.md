@@ -14,7 +14,7 @@ product
 
 Todo by AI is for individuals managing private Tasks and people working together in shared Collections. The initial shared workflow is a family grocery list.
 
-The Collection design below is confirmed and is not implemented yet. See `.scratch/collections/PRD.md` for the full requirements and implementation gap.
+The Convex workflow includes Collection management and sharing. The [Collections PRD](.scratch/collections/PRD.md) tracks the remaining work.
 
 The primary job is to capture intended work, review what needs attention, and move Tasks through Active, Completed, and Archived states.
 
@@ -24,7 +24,7 @@ Todo by AI helps people decide, organize, and complete their intended work, indi
 
 ## Operating context
 
-The public Splash Page provides sign-in and sign-up. Signed-in Users manage Tasks across their accessible Collections in Tasks and Archive. Clerk provides User identity and sessions; Convex will provide Task storage, operations, and realtime updates, as recorded in `docs/adr/0002-use-clerk-for-user-identity.md` and `docs/adr/0005-use-convex-for-task-storage-and-realtime.md`.
+The public Splash Page provides sign-in and sign-up. Signed-in Users manage Tasks across their accessible Collections in Tasks and Archive. Clerk provides User identity and sessions. The Convex workflow provides Task storage, operations, and live updates. [Clerk identity decision](docs/adr/0002-use-clerk-for-user-identity.md) · [Convex storage decision](docs/adr/0005-use-convex-for-task-storage-and-realtime.md)
 
 ## Capabilities and constraints
 
@@ -35,7 +35,9 @@ The public Splash Page provides sign-in and sign-up. Signed-in Users manage Task
 - Every User receives a permanently private Collection named Private, which cannot be shared, renamed, or deleted. Existing Tasks migrate there without losing data or privacy.
 - Owners manage membership and Collection names. All Members can perform every Task action, and a Task has the same fields, behavior, and Task State for everyone.
 - Owners add existing Users by entering a complete verified email address. Collection membership sends no invitation email and has no user search or acceptance step.
-- A Manage Collections button sits immediately to the left of Tasks. Each Task displays a Collection badge whose tooltip identifies its Owner; the information must also be available to keyboard and touch users.
+- Manage Collections is a signed-in page at `/collections`. Its navigation link sits immediately before Tasks. The page puts creation controls above a list with one row per Collection. A row's Members action opens a dialog for viewing membership and, for Owners, adding a Member.
+- Creating or renaming a Collection and adding a Member use in-app confirmation toasts. Errors stay with the affected controls.
+- Each Task displays a Collection badge with Owner information available on hover, keyboard focus, or touch.
 - Task Filters include All, Past Due, and Due Today. A separate Collection Filter defaults to All Collections and can select one Collection in Tasks and Archive.
 - Task Sort options include Newest, Oldest, Recently Modified, By Due Date, and By Collection. By Collection orders Collection names A–Z, then Newest within each Collection. The Completed Section uses Recently Modified, except that By Collection groups it by Collection name and then Recently Modified.
 - Delete requires confirmation and permanently removes the Task from the User's accessible Tasks.

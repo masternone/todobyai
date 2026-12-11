@@ -29,6 +29,14 @@ export default defineSchema({
   })
     .index("by_ownerUserId_and_kind", ["ownerUserId", "kind"])
     .index("by_ownerUserId_and_name", ["ownerUserId", "name"]),
+  collectionMembers: defineTable({
+    collectionId: v.id("collections"),
+    issuer: v.string(),
+    clerkUserId: v.string(),
+    email: v.string(),
+  })
+    .index("by_collectionId_and_issuer_and_clerkUserId", ["collectionId", "issuer", "clerkUserId"])
+    .index("by_issuer_and_clerkUserId", ["issuer", "clerkUserId"]),
   tasks: defineTable({
     collectionId: v.id("collections"),
     ...taskFields,
