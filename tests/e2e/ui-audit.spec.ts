@@ -58,7 +58,7 @@ async function contrastRatio(
   }, foreground);
 }
 
-test("audit: inline edit focuses the title and returns focus after cancel and save", async ({
+test("audit: edit dialog focuses the title and returns focus after cancel and save", async ({
   page,
 }) => {
   await openTasks(page, `audit-inline-focus-${Date.now()}`);
