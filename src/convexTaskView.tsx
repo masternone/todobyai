@@ -17,11 +17,13 @@ import {
   useCollectionOwnerInfo,
   useConvexTaskConnection,
 } from "./convexSession";
+import type { CollectionChoice } from "./collectionChoices";
 import { defaultTaskSort, type TaskActions, type TaskViewName } from "./taskAppState";
 import { useLocalDay } from "./localDay";
 import {
   TaskView,
   useTaskViewControls,
+  type TaskListItem,
   type TaskViewControls,
   type TaskViewList,
 } from "./taskSurface";
@@ -122,17 +124,22 @@ function LivePrivateTasks({
   const remove = useMutation(api.privateTasks.remove);
   const [provisionFailed, setProvisionFailed] = useState(false);
   const today = useLocalDay();
-  const { view, filter, sort, showCompleted } = controls;
+  const { view, filter, sort, showCompleted, collectionFilter } = controls;
   const state = view === "Archive" ? "Archived" : "Active";
-  const dateFilter = { refresh, filter, today: filter === "All" ? "" : today };
-  const matchesSnapshot = filter === "All" && sort === defaultTaskSort(view);
+  const listFilters = {
+    refresh,
+    filter,
+    today: filter === "All" ? "" : today,
+    collectionId: collectionFilter ? (collectionFilter as Id<"collections">) : undefined,
+  };
+  const matchesSnapshot = !collectionFilter && filter === "All" && sort === defaultTaskSort(view);
   const tasks = usePrivateTaskList(
-    isAuthenticated && !denied ? { state, sort, ...dateFilter } : "skip",
+    isAuthenticated && !denied ? { state, sort, ...listFilters } : "skip",
     matchesSnapshot ? initialTasks : undefined,
   );
   const completed = usePrivateTaskList(
     isAuthenticated && !denied && view === "Tasks" && showCompleted
-      ? { state: "Completed", ...dateFilter }
+      ? { state: "Completed", sort: sort === "By Collection" ? sort : undefined, ...listFilters }
       : "skip",
   );
 
@@ -237,6 +244,7 @@ function LivePrivateTasks({
       collections={error ? undefined : collections}
       actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
+      displayControlsDisabled={!connected}
       editedTask={editedTask}
       onEditTaskChange={setEditingTaskId}
       connectionMessage={
@@ -252,24 +260,8 @@ function LivePrivateTasks({
         error
           ? {}
           : {
-              [state]: {
-                ...tasks,
-                tasks: tasks.tasks.map((task) => ({
-                  ...task,
-                  collection: collections?.find(
-                    (collection) => collection.id === (task as PrivateTask).collectionId,
-                  ),
-                })),
-              },
-              Completed: {
-                ...completed,
-                tasks: completed.tasks.map((task) => ({
-                  ...task,
-                  collection: collections?.find(
-                    (collection) => collection.id === (task as PrivateTask).collectionId,
-                  ),
-                })),
-              },
+              [state]: withCollections(tasks, collections),
+              Completed: withCollections(completed, collections),
             }
       }
       isLoading={!error && (isLoading || tasks.isLoading)}
@@ -281,10 +273,25 @@ function LivePrivateTasks({
   );
 }
 
+type LiveTaskList = Omit<TaskViewList, "tasks"> & { tasks: PrivateTask[] };
+
+function withCollections(
+  list: LiveTaskList,
+  collections: CollectionChoice[] | undefined,
+): TaskViewList {
+  if (!collections) return list;
+  const byId = new Map(collections.map((collection) => [collection.id, collection]));
+  const tasks: TaskListItem[] = list.tasks.flatMap((task) => {
+    const collection = byId.get(task.collectionId);
+    return collection ? [{ ...task, collection }] : [];
+  });
+  return { ...list, tasks };
+}
+
 function usePrivateTaskList(
   options: PrivateTaskListOptions | "skip",
   initialTasks?: PrivateTask[],
-): TaskViewList {
+): LiveTaskList {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const cache = useRef<{ key: string; tasks: PrivateTask[] } | null>(null);
   const queryKey = options === "skip" ? "skip" : JSON.stringify({ ...options, refresh: undefined });

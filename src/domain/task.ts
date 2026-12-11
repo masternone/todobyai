@@ -109,7 +109,11 @@ export function isDueToday(task: Pick<Task, "dueDate">, today: string): boolean 
   return task.dueDate === today;
 }
 
-export function matchesTaskFilter(task: Task, filter: TaskFilter, today: string): boolean {
+export function matchesTaskFilter(
+  task: Pick<Task, "dueDate">,
+  filter: TaskFilter,
+  today: string,
+): boolean {
   if (filter === "Past Due") return isPastDue(task, today);
   if (filter === "Due Today") return isDueToday(task, today);
   return true;
