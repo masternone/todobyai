@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
+import { taskCollectionMoveErrors } from "./domain/task";
 
-type TaskAction = "create" | "save" | "complete" | "archive" | "restore" | "delete";
+type TaskAction = "create" | "save" | "complete" | "archive" | "restore" | "delete" | "move";
 
 const outcomes: Record<TaskAction, string> = {
   create: "created",
@@ -9,6 +10,7 @@ const outcomes: Record<TaskAction, string> = {
   archive: "archived",
   restore: "restored",
   delete: "deleted",
+  move: "moved",
 };
 
 export function taskActionError(error: unknown, action: TaskAction): string {
@@ -18,6 +20,12 @@ export function taskActionError(error: unknown, action: TaskAction): string {
       return `Sign in again before you ${action} the task. Your changes are still here.`;
     }
     if (typeof reason === "string" && reason.startsWith("Task changed.")) return reason;
+    if (
+      action === "move" &&
+      typeof reason === "string" &&
+      Object.values(taskCollectionMoveErrors).includes(reason)
+    )
+      return reason;
     if (reason === "Tasks are disconnected.")
       return "Disconnected. Your change was not sent. Reconnect before trying again.";
     if (reason === "Task access denied.")

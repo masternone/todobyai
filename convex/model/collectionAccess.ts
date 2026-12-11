@@ -46,12 +46,19 @@ export function findMembership(
     .unique();
 }
 
-async function collectionAndOwner(ctx: QueryCtx, identity: UserIdentity, id: Id<"collections">) {
+const taskAccessDenied = "Task access denied.";
+
+async function collectionAndOwner(
+  ctx: QueryCtx,
+  identity: UserIdentity,
+  id: Id<"collections">,
+  deniedMessage = taskAccessDenied,
+) {
   const [user, collection] = await Promise.all([
     findUser(ctx, identity),
     ctx.db.get("collections", id),
   ]);
-  if (!collection) throw new ConvexError("Task access denied.");
+  if (!collection) throw new ConvexError(deniedMessage);
   return { collection, isOwner: collection.ownerUserId === user?._id };
 }
 
@@ -70,13 +77,19 @@ export async function requireCollectionAccess(
   ctx: QueryCtx,
   identity: UserIdentity,
   collectionId: Id<"collections">,
+  deniedMessage = taskAccessDenied,
 ) {
-  const { collection, isOwner } = await collectionAndOwner(ctx, identity, collectionId);
+  const { collection, isOwner } = await collectionAndOwner(
+    ctx,
+    identity,
+    collectionId,
+    deniedMessage,
+  );
   if (isOwner) return collection;
   if (
     collection.kind === "shared" &&
     (await findMembership(ctx, collectionId, identity.issuer, identity.subject))
   )
     return collection;
-  throw new ConvexError("Task access denied.");
+  throw new ConvexError(deniedMessage);
 }

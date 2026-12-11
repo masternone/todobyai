@@ -2,6 +2,13 @@ export type TaskState = "Active" | "Completed" | "Archived";
 export type TaskFilter = "All" | "Past Due" | "Due Today";
 export type TaskSort = "Newest" | "Oldest" | "Recently Modified" | "By Due Date";
 
+export const taskCollectionMoveErrors = {
+  sourceUnavailable: "This Task is no longer accessible. Close this dialog to review your Tasks.",
+  destinationUnavailable:
+    "The destination Collection is no longer available. Choose another Collection.",
+  sameCollection: "Choose a different Collection.",
+};
+
 export type User = {
   id: string;
 };

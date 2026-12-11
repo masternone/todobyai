@@ -1,9 +1,14 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { mergedStream, stream } from "convex-helpers/server/stream";
 import { ConvexError, v } from "convex/values";
-import { canChangeTaskState, editTaskFields, normalizeTaskDraft } from "../src/domain/task";
+import {
+  canChangeTaskState,
+  editTaskFields,
+  normalizeTaskDraft,
+  taskCollectionMoveErrors,
+} from "../src/domain/task";
 import type { Id } from "./_generated/dataModel";
-import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
+import { mutation, query, type MutationCtx } from "./_generated/server";
 import { ensurePrivateCollection, requireIdentity } from "./model/privateCollection";
 import { requireTaskRevision, taskRevision } from "./model/taskRevision";
 import schema, { taskFields, taskState } from "./schema";
@@ -52,19 +57,23 @@ export const create = mutation({
   },
 });
 
-async function requireAccessibleTask(ctx: MutationCtx | QueryCtx, taskId: Id<"tasks">) {
+async function requireAccessibleTask(
+  ctx: MutationCtx,
+  taskId: Id<"tasks">,
+  deniedMessage?: string,
+) {
   const identity = await requireIdentity(ctx);
   const task = await ctx.db.get("tasks", taskId);
   if (!task) throw new ConvexError("Task not found.");
-  await requireCollectionAccess(ctx, identity, task.collectionId);
-  return task;
+  await requireCollectionAccess(ctx, identity, task.collectionId, deniedMessage);
+  return { task, identity };
 }
 
 export const edit = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, fields: v.object(editableFields).partial() },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, fields }) => {
-    const task = await requireAccessibleTask(ctx, taskId);
+    const { task } = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
     await ctx.db.patch("tasks", taskId, {
       ...editTaskFields(task, fields),
@@ -79,7 +88,7 @@ export const move = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, state: taskState },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, state }) => {
-    const task = await requireAccessibleTask(ctx, taskId);
+    const { task } = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
     if (canChangeTaskState(task.taskState, state)) {
       await ctx.db.patch("tasks", taskId, {
@@ -92,11 +101,49 @@ export const move = mutation({
   },
 });
 
+export const moveToCollection = mutation({
+  args: {
+    taskId: v.id("tasks"),
+    sourceCollectionId: v.id("collections"),
+    destinationCollectionId: v.id("collections"),
+    expectedRevision,
+  },
+  returns: v.string(),
+  handler: async (
+    ctx,
+    { taskId, sourceCollectionId, destinationCollectionId, expectedRevision },
+  ) => {
+    const { task, identity } = await requireAccessibleTask(
+      ctx,
+      taskId,
+      taskCollectionMoveErrors.sourceUnavailable,
+    );
+    if (task.collectionId !== sourceCollectionId) {
+      throw new ConvexError(
+        "Task changed. It is now in a different Collection. Review the current Task before trying again.",
+      );
+    }
+    const revision = requireTaskRevision(task, expectedRevision);
+    if (sourceCollectionId === destinationCollectionId) {
+      throw new ConvexError(taskCollectionMoveErrors.sameCollection);
+    }
+    const destination = await requireCollectionAccess(
+      ctx,
+      identity,
+      destinationCollectionId,
+      taskCollectionMoveErrors.destinationUnavailable,
+    );
+    await ctx.db.patch("tasks", taskId, { collectionId: destination._id, revision });
+    return destination.name;
+  },
+});
+
 export const remove = mutation({
   args: { taskId: v.id("tasks"), expectedRevision },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision }) => {
-    requireTaskRevision(await requireAccessibleTask(ctx, taskId), expectedRevision);
+    const { task } = await requireAccessibleTask(ctx, taskId);
+    requireTaskRevision(task, expectedRevision);
     await ctx.db.delete("tasks", taskId);
     return null;
   },
