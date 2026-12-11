@@ -398,7 +398,7 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await draftDialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await alicePage.context().setOffline(true);
-    await expect(alicePage.getByRole("status")).toContainText("Disconnected");
+    await expect(alicePage.getByRole("status").filter({ hasText: "Disconnected" })).toBeVisible();
     await expect(taskRow(alicePage, edited)).toBeVisible();
     await expect(alicePage.getByRole("button", { name: "Add Task" })).toBeDisabled();
     await expect(
@@ -610,6 +610,99 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await createTask(bobPage, "Buy pears together", "", "", `Family food (${aliceEmail})`);
     await expect(taskRow(otherSession, "Buy pears together")).toBeVisible();
 
+    const moveTitle = "Pick up oranges";
+    await createTask(bobPage, moveTitle, "For the weekend");
+    const moveRow = taskRow(bobPage, moveTitle);
+    const moveTrigger = moveRow.getByRole("button", { name: "Move to Collection" });
+    const moveDialog = bobPage.getByRole("dialog", { name: "Move Task" });
+    const moveDestination = moveDialog.getByRole("combobox", { name: "Destination Collection" });
+    const confirmMove = moveDialog.getByRole("button", { name: "Move Task", exact: true });
+    await bobPage.setViewportSize({ width: 390, height: 844 });
+    await expect(bobPage.getByLabel("Task Sort")).toHaveCSS("appearance", "base-select");
+    await moveTrigger.press("Enter");
+    await expect(moveDialog.getByRole("heading", { name: "Move Task" })).toBeFocused();
+    await bobPage.keyboard.press("Tab");
+    await expect(moveDestination).toBeFocused();
+    await expect(moveDestination).toHaveCSS("appearance", "base-select");
+    await expect(moveDestination.locator("option")).toHaveCount(3);
+    await expect(moveDestination.locator("option:checked")).toHaveText("Choose a Collection");
+    for (const ownerEmail of [aliceEmail, bobEmail]) {
+      await expect(
+        moveDestination.locator("option").filter({ hasText: `Family food (${ownerEmail})` }),
+      ).toHaveCount(1);
+    }
+    await expect(confirmMove).toBeDisabled();
+    await bobPage.keyboard.press("Space");
+    await expect
+      .poll(() => moveDestination.evaluate((select) => select.matches(":open")))
+      .toBe(true);
+    const visibleDestinations = moveDestination.locator("option:visible");
+    await expect(visibleDestinations).toHaveCount(2);
+    expect(
+      await visibleDestinations.evaluateAll((options) =>
+        options.every(
+          (option) =>
+            option.scrollWidth <= option.clientWidth &&
+            option.getBoundingClientRect().right <= innerWidth,
+        ),
+      ),
+    ).toBe(true);
+    await bobPage.screenshot({
+      path: "/tmp/todobyai-collections-qa/move-picker-mobile.png",
+      animations: "disabled",
+    });
+    await bobPage.keyboard.press("Escape");
+    await expect(moveDialog).toBeVisible();
+    await expect(moveDestination).toBeFocused();
+    await bobPage.keyboard.press("Escape");
+    await expect(moveTrigger).toBeFocused();
+    await moveTrigger.press("Enter");
+    await moveDestination.selectOption({ label: `Family food (${aliceEmail})` });
+    await expect(moveDialog.getByText(`Owned by ${aliceEmail}`, { exact: true })).toBeVisible();
+    await expect(taskRow(otherSession, moveTitle)).toHaveCount(0);
+    await bobPage.screenshot({ path: "/tmp/todobyai-collections-qa/move-mobile.png" });
+    expect(await bobPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await confirmMove.press("Enter");
+    await expect(moveDialog).toBeHidden();
+    await expect(moveTrigger).toBeFocused();
+    await expect(
+      bobPage.getByRole("status").filter({ hasText: `Moved Task to Family food (${aliceEmail}).` }),
+    ).toBeVisible();
+    await expect(moveRow.locator("summary")).toContainText("Family food");
+    await expect(taskRow(otherSession, moveTitle)).toContainText("For the weekend");
+
+    await bobPage.setViewportSize({ width: 1280, height: 800 });
+    await bobPage.getByLabel("Show completed").check();
+    await moveRow.getByRole("button", { name: "Complete Task" }).click();
+    const completedSection = bobPage
+      .locator("section")
+      .filter({ has: bobPage.getByRole("heading", { name: "Completed", exact: true }) });
+    await expect(completedSection.getByRole("heading", { name: moveTitle })).toBeVisible();
+    await expect(taskRow(otherSession, moveTitle)).toHaveCount(0);
+    await otherSession.getByLabel("Show completed").check();
+    await expect(taskRow(otherSession, moveTitle)).toBeVisible();
+    await moveTrigger.click();
+    await expect(moveDestination.locator("option").filter({ hasText: aliceEmail })).toHaveCount(0);
+    await moveDestination.selectOption({ label: `Family food (${bobEmail})` });
+    await taskRow(otherSession, moveTitle).getByRole("button", { name: "Edit Task" }).click();
+    const orangesEditor = otherSession.getByRole("dialog", { name: "Edit Task" });
+    await orangesEditor.getByRole("textbox", { name: "Note" }).fill("For Sunday");
+    await orangesEditor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(moveDialog.getByRole("alert")).toContainText("Task changed.");
+    await expect(confirmMove).toBeDisabled();
+    await bobPage.keyboard.press("Escape");
+    await expect(moveRow).toContainText("For Sunday");
+    await moveTrigger.click();
+    await moveDestination.selectOption({ label: `Family food (${bobEmail})` });
+    await bobPage.screenshot({ path: "/tmp/todobyai-collections-qa/move-desktop.png" });
+    await confirmMove.click();
+    await expect(moveDialog).toBeHidden();
+    await expect(completedSection.getByRole("heading", { name: moveTitle })).toBeVisible();
+    await expect(taskRow(otherSession, moveTitle)).toHaveCount(0);
+    await expect(bobPage.getByLabel("Show completed")).toBeChecked();
+
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Edit Task" }).click();
     const sharedEditor = bobPage.getByRole("dialog", { name: "Edit Task" });
     await sharedEditor.getByRole("textbox", { name: "Note" }).fill("Check the pantry first");
@@ -619,9 +712,15 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await otherSession.getByRole("link", { name: "Archive" }).click();
     await bobPage.getByRole("link", { name: "Archive" }).click();
     await expect(taskRow(otherSession, sharedTitle)).toBeVisible();
+    await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Move to Collection" }).click();
+    await moveDestination.selectOption({ label: "Private" });
+    await confirmMove.click();
+    await expect(moveDialog).toBeHidden();
+    await expect(taskRow(bobPage, sharedTitle).locator("summary")).toContainText("Private");
+    await expect(taskRow(otherSession, sharedTitle)).toHaveCount(0);
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Delete Task" }).click();
     await deleteDialog(bobPage).getByRole("button", { name: "Delete Task" }).click();
-    await expect(taskRow(otherSession, sharedTitle)).toHaveCount(0);
+    await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
     await Promise.all(users.map((userId) => clerk.users.deleteUser(userId)));

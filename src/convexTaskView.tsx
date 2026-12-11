@@ -118,6 +118,7 @@ function LivePrivateTasks({
   const create = useMutation(api.privateTasks.create);
   const edit = useMutation(api.privateTasks.edit);
   const move = useMutation(api.privateTasks.move);
+  const moveToCollection = useMutation(api.privateTasks.moveToCollection);
   const remove = useMutation(api.privateTasks.remove);
   const [provisionFailed, setProvisionFailed] = useState(false);
   const today = useLocalDay();
@@ -204,6 +205,20 @@ function LivePrivateTasks({
               state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
             );
           },
+          moveTaskToCollection: ({
+            taskId,
+            sourceCollectionId,
+            destinationCollectionId,
+            expectedRevision,
+          }) =>
+            command(() =>
+              moveToCollection({
+                taskId: taskId as Id<"tasks">,
+                sourceCollectionId: sourceCollectionId as Id<"collections">,
+                destinationCollectionId: destinationCollectionId as Id<"collections">,
+                expectedRevision,
+              }),
+            ),
           deleteTask: async (taskId, expectedRevision) => {
             await command(() =>
               remove({

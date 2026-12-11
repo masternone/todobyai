@@ -1,5 +1,15 @@
-import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Archive, Check, Edit3, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Archive,
+  ArrowRightLeft,
+  Check,
+  Edit3,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   type MainViewTasks,
   isDueToday,
@@ -22,6 +32,9 @@ import { taskActionError } from "./taskActionError";
 import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
 import { TaskPageHeader } from "./taskPageHeader";
+import { TaskCollectionMoveDialog } from "./taskCollectionMove";
+import { TaskSelect } from "./taskSelect";
+import { Toast, useToast } from "./toast";
 
 export type TaskListItem = Omit<Task, "ownerUserId"> & {
   revision?: number;
@@ -44,6 +57,7 @@ type TaskRowActions = {
   onEdit: (task: TaskListItem) => void;
   onDelete: (task: TaskListItem) => void;
   onMove: (taskId: string, state: TaskState, revision?: number) => Promise<void>;
+  onMoveToCollection?: (task: TaskListItem, trigger: HTMLButtonElement) => void;
 };
 
 const emptyDraft: TaskDraftFields = { title: "", note: "", dueDate: "" };
@@ -124,6 +138,22 @@ export function TaskView({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
+  const [collectionMove, setCollectionMove] = useState<{
+    taskId: string;
+    sourceCollectionId: string;
+    expectedRevision: number;
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const moveToCollection = actions?.moveTaskToCollection;
+  const toast = useToast();
+
+  function closeCollectionMove() {
+    const trigger = collectionMove?.trigger;
+    setCollectionMove(null);
+    window.requestAnimationFrame(() => {
+      (trigger?.isConnected && !trigger.disabled ? trigger : headingRef.current)?.focus();
+    });
+  }
 
   async function confirmDelete() {
     if (!actions || changesDisabled || !deleteConfirmation || deleting) {
@@ -149,6 +179,17 @@ export function TaskView({
 
   const sections: TaskState[] =
     view === "Archive" ? ["Archived"] : showCompleted ? ["Active", "Completed"] : ["Active"];
+  const moveTask = collectionMove
+    ? sections
+        .flatMap((state) => lists[state]?.tasks ?? [])
+        .find(({ id }) => id === collectionMove.taskId)
+    : undefined;
+  const moveSourceIsCurrent = moveTask?.collection?.id === collectionMove?.sourceCollectionId;
+  const moveBlockedReason = !moveTask
+    ? "This Task is no longer in this view. Close this dialog to review your Tasks."
+    : !moveSourceIsCurrent || moveTask.revision !== collectionMove?.expectedRevision
+      ? "Task changed. Close this dialog and review the current Task before moving it."
+      : undefined;
 
   return (
     <>
@@ -227,11 +268,46 @@ export function TaskView({
                   setDeleteConfirmation(task);
                 },
                 onMove: actions.moveTask,
+                onMoveToCollection:
+                  moveToCollection && collections && collections.length > 1
+                    ? (task, trigger) => {
+                        if (!task.collection || task.revision === undefined) return;
+                        setCollectionMove({
+                          taskId: task.id,
+                          sourceCollectionId: task.collection.id,
+                          expectedRevision: task.revision,
+                          trigger,
+                        });
+                      }
+                    : undefined,
               }
             }
           />
         );
       })}
+      {collectionMove && moveToCollection ? (
+        <TaskCollectionMoveDialog
+          sourceId={collectionMove.sourceCollectionId}
+          taskTitle={moveSourceIsCurrent ? moveTask?.title : undefined}
+          collections={collections ?? []}
+          blockedReason={moveBlockedReason}
+          connectionMessage={changesDisabled ? connectionMessage : undefined}
+          onClose={closeCollectionMove}
+          onMove={async (destination) => {
+            const { taskId, sourceCollectionId, expectedRevision } = collectionMove;
+            const name = await moveToCollection({
+              taskId,
+              sourceCollectionId,
+              expectedRevision,
+              destinationCollectionId: destination.id,
+            });
+            const label = collectionLabel({ ...destination, name }, collections ?? []);
+            closeCollectionMove();
+            toast.notify({ kind: "success", message: `Moved Task to ${label}.` });
+          }}
+        />
+      ) : null}
+      {moveToCollection ? <Toast notice={toast.notice} dismiss={toast.dismiss} /> : null}
       <ConfirmationDialog
         statusMessage={connectionMessage}
         confirmDisabled={changesDisabled}
@@ -521,7 +597,7 @@ function TaskComposer({
           <label className="grid gap-1.5">
             <span className="text-xs font-bold text-ink-muted">Collection (required)</span>
             <select
-              className={cx(fieldClass, "task-sort-select__control")}
+              className={cx(fieldClass, "task-select")}
               required
               value={
                 draft.collectionId ??
@@ -900,25 +976,19 @@ function TaskSortSelect({
   onChange: (value: TaskSort) => void;
 }) {
   return (
-    <label className="task-sort-select grid gap-1.5">
-      <span className="text-xs font-bold text-ink-muted">Task Sort</span>
-      <select
-        className={cx(fieldClass, "task-sort-select__control task-sort-select__control--custom")}
-        value={value}
-        onChange={(event) => onChange(event.target.value as TaskSort)}
-        suppressHydrationWarning
-      >
-        <button type="button">
-          {createElement("selectedcontent", { hidden: true })}
-          <span className="task-sort-select__value">{value}</span>
-        </button>
-        {sorts.map((item) => (
-          <option key={item} value={item}>
-            {item}
-          </option>
-        ))}
-      </select>
-    </label>
+    <TaskSelect
+      label="Task Sort"
+      labelClassName="task-sort-select"
+      displayValue={value}
+      value={value}
+      onChange={(event) => onChange(event.target.value as TaskSort)}
+    >
+      {sorts.map((item) => (
+        <option key={item} value={item}>
+          {item}
+        </option>
+      ))}
+    </TaskSelect>
   );
 }
 
@@ -951,9 +1021,7 @@ function TaskList({
   }
 
   const rowActions: TaskRowActions | undefined = actions && {
-    disabled: actions.disabled,
-    onEdit: actions.onEdit,
-    onDelete: actions.onDelete,
+    ...actions,
     onMove: (id, state, revision) => preserveRowFocus(() => actions.onMove(id, state, revision)),
   };
 
@@ -1306,6 +1374,19 @@ function TaskRow({
         >
           <Edit3 size={16} />
         </button>
+        {actions?.onMoveToCollection && task.collection ? (
+          <button
+            aria-label="Move to Collection"
+            aria-haspopup="dialog"
+            title="Move to Collection"
+            className={iconButton}
+            disabled={disabled}
+            type="button"
+            onClick={(event) => actions.onMoveToCollection?.(task, event.currentTarget)}
+          >
+            <ArrowRightLeft aria-hidden="true" size={16} />
+          </button>
+        ) : null}
         <button
           aria-label={task.taskState === "Archived" ? "Restore Task" : "Archive Task"}
           className={iconButton}
