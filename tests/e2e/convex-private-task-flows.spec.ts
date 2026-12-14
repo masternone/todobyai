@@ -592,6 +592,11 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     const readOnlyMembers = bobPage.getByRole("dialog", { name: "Members of Family food" });
     await expect(readOnlyMembers.getByText(bobEmail, { exact: true })).toBeVisible();
     await expect(readOnlyMembers.getByRole("button", { name: "Add Member" })).toHaveCount(0);
+    await readOnlyMembers.getByRole("button", { name: "Leave Collection" }).click();
+    await bobPage
+      .getByRole("dialog", { name: 'Leave "Family food"?' })
+      .getByRole("button", { name: "Cancel" })
+      .click();
     await readOnlyMembers.getByRole("button", { name: "Close Members" }).click();
     await expect(readOnlyMembers).toHaveCount(0);
     await expect(bobOpener).toBeFocused();
@@ -842,8 +847,18 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await sharedEditor.getByRole("textbox", { name: "Note" }).fill("Unsaved shopping draft");
     await otherSession.getByRole("link", { name: "Manage Collections" }).click();
     await openMembers.click();
-    otherSession.once("dialog", (dialog) => dialog.accept());
+    const transfer = membersDialog.getByRole("button", { name: "Transfer ownership" });
+    await transfer.click();
+    const transferDialog = otherSession.getByRole("dialog", {
+      name: `Transfer ownership to ${bobEmail}?`,
+    });
+    await expect(transferDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await otherSession.keyboard.press("Escape");
+    await expect(transfer).toBeFocused();
     await membersDialog.getByRole("button", { name: "Remove Member" }).click();
+    const removeDialog = otherSession.getByRole("dialog", { name: `Remove ${bobEmail}?` });
+    await expect(removeDialog).toContainText("All Tasks will stay in the Collection.");
+    await removeDialog.getByRole("button", { name: "Remove Member" }).click();
     await expect(sharedEditor).toHaveCount(0);
     await expect(movedEditor).toHaveCount(0);
     await secondBobSession.getByLabel("Show completed").check();
@@ -859,17 +874,11 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
       collectionFilter.locator(`option[value="${ownerCollectionId}"]`),
     ).not.toContainText("Family food");
     await expect(membersDialog.getByText("No other Members yet.")).toBeVisible();
-    const deletion = otherSession.waitForEvent("dialog");
-    const deletingCollection = membersDialog
-      .getByRole("button", { name: "Delete Collection" })
-      .click();
-    const confirmation = await deletion;
-    const question = confirmation.message();
-    await confirmation.dismiss();
-    await deletingCollection;
-    expect(question).toBe(
-      'Permanently delete "Family food" and all its Tasks (3) for everyone? This cannot be undone.',
-    );
+    const deleteButton = membersDialog.getByRole("button", { name: "Delete Collection" });
+    await deleteButton.click();
+    const deletion = otherSession.getByRole("dialog", { name: 'Delete "Family food"?' });
+    await expect(deletion).toContainText("all its Tasks (3) for everyone. This cannot be undone.");
+    await deletion.getByRole("button", { name: "Cancel" }).click();
     await expect(membersDialog).toBeVisible();
     ownerClient.setAuth((await tokenFor(otherSession))!);
     for (const [state, titles] of [
@@ -883,8 +892,8 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
       });
       expect(page.map(({ title }) => title).sort()).toEqual(titles);
     }
-    otherSession.once("dialog", (dialog) => dialog.accept());
-    await membersDialog.getByRole("button", { name: "Delete Collection" }).click();
+    await deleteButton.click();
+    await deletion.getByRole("button", { name: "Delete Collection" }).click();
     await expect(openMembers).toHaveCount(0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

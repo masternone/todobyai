@@ -17,6 +17,10 @@ export const taskFields = {
 };
 
 export default defineSchema({
+  deletedIdentities: defineTable({
+    issuer: v.string(),
+    clerkUserId: v.string(),
+  }).index("by_issuer_and_clerkUserId", ["issuer", "clerkUserId"]),
   users: defineTable({
     tokenIdentifier: v.string(),
     clerkUserId: v.string(),

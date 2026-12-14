@@ -125,10 +125,8 @@ All branches below are settled and confirmed. The decision frontier is empty.
 - [Convex fit, migration, and Free limits](./convex-research.md)
 - [Convex setup and required values](../../docs/setup/convex.md)
 
-## Current implementation gap
+## Implementation status
 
-Task storage and authorization still use libSQL and one owning User per Task. There is no Collection, membership, or invitation model, no cross-User live subscription, and no stale-write protection. The documentation above is the target design.
+The opt-in Convex workflow supports shared Collections, live Task updates, conflict protection, and membership management. The [design guide](../../DESIGN.md#collection-management) covers row actions and confirmations. Handling deleted Clerk identities requires [webhook registration](../../docs/setup/convex.md#register-clerk-deletion-events) for each deployment.
 
-## Confirmation
-
-The User confirmed this design on 2026-12-02. Implementation has not started.
+libSQL remains the default until [migration and cutover](./issues/12-migrate-existing-tasks-and-complete-convex-cutover.md). [Administrator recovery and cleanup](./issues/01-admin-recovery-and-cleanup.md) remain separate follow-up work.

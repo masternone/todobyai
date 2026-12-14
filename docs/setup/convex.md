@@ -120,15 +120,23 @@ The command supplies the selected deployment URL to the frontend build. The web 
 
 ## Conditional values and URL distinctions
 
-| Value                          | When it is needed                                                                                        | Location                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app | Local app environment if a consumer is added       |
-| `CLERK_SECRET_KEY` in Convex   | Required for Owner email and verified Member email lookups                                               | Secret in the selected Convex deployment           |
-| `CLERK_WEBHOOK_SIGNING_SECRET` | When a Clerk webhook receiver is implemented, including deleted-Owner handling                           | Secret on whichever backend receives that endpoint |
+| Value                          | When it is needed                                                                                        | Location                                          |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app | Local app environment if a consumer is added      |
+| `CLERK_SECRET_KEY` in Convex   | Required for Owner email and verified Member email lookups                                               | Secret in the selected Convex deployment          |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | Required for Clerk deletion events                                                                       | Endpoint secret in the matching Convex deployment |
 
 `VITE_CONVEX_URL` points to `.convex.cloud` for client queries, mutations, and subscriptions. `.convex.site` hosts HTTP actions and is not interchangeable with it. Copy the actual URLs from the dashboard or CLI. Convex supplies backend `CONVEX_CLOUD_URL` and `CONVEX_SITE_URL` system values itself. Source: [HTTP actions](https://docs.convex.dev/functions/http-actions).
 
-If receiving Clerk webhooks in Convex, configure Clerk with the deployed HTTP-action URL and store that endpoint's signing secret in Convex. If receiving them in Start, use the app endpoint and server secret store instead. Create the receiver before registering the endpoint, and use separate development and production endpoints and signing secrets. Basic session authentication does not need a webhook secret. Source: [Clerk webhook setup](https://clerk.com/docs/guides/development/webhooks/syncing).
+### Register Clerk deletion events
+
+Repeat these steps separately for development and production. Each Clerk instance must match the `CLERK_JWT_ISSUER_DOMAIN` of its Convex deployment.
+
+1. Deploy the Convex HTTP action. In the matching Clerk Dashboard, open Webhooks, add `https://YOUR-DEPLOYMENT.convex.site/clerk/webhook` as an endpoint and subscribe to `user.deleted`.
+2. Copy that endpoint's signing secret (`whsec_…`) into `CLERK_WEBHOOK_SIGNING_SECRET` in the matching Convex dashboard. Never use the Clerk API key, share secrets across endpoints, or put this value in browser configuration.
+3. In development, send a signed `user.deleted` test with a disposable ID. Confirm HTTP 204 in Clerk's delivery log. A 503 means the secret is missing; for a 400 check the endpoint secret and payload. Replay failed deliveries after correcting setup. See [Clerk webhook setup](https://clerk.com/docs/guides/development/webhooks/syncing).
+
+Delivery is asynchronous and cannot prevent Clerk deletion. Once Convex records the deletion, old tokens lose access. Members keep working on shared Tasks, but Owner actions pause. Private and memberless Collections remain inaccessible. No ownership or Tasks change automatically. [Administrator recovery and cleanup](../../.scratch/collections/issues/01-admin-recovery-and-cleanup.md) is separate work.
 
 The existing `TODO_BY_AI_DB_URL` remains relevant while libSQL is in use and for reading the migration source. The existing test-auth mode and test-user ID do not authenticate against Convex; real deployment setup uses Clerk.
 

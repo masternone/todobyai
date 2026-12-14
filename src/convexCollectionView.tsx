@@ -124,18 +124,10 @@ function LiveCollectionManagement({ retry }: { retry: () => void }) {
                 }),
               ),
             leave: (id) => command(() => leave({ collectionId: id as Id<"collections"> })),
-            deleteCollection: async (id) => {
-              const collectionId = id as Id<"collections">;
-              const confirmed = await command(() => previewDeletion({ collectionId }));
-              const { name, taskCount } = confirmed;
-              if (
-                window.confirm(
-                  `Permanently delete "${name}" and all its Tasks (${taskCount}) for everyone? This cannot be undone.`,
-                )
-              ) {
-                await command(() => deleteCollection({ collectionId, confirmed }));
-              }
-            },
+            previewDeletion: (id) =>
+              command(() => previewDeletion({ collectionId: id as Id<"collections"> })),
+            deleteCollection: (id, confirmed) =>
+              command(() => deleteCollection({ collectionId: id as Id<"collections">, confirmed })),
           }}
         />
       ) : (

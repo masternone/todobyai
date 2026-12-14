@@ -80,6 +80,13 @@ textarea::placeholder {
   gap: 0.75rem;
 }
 
+.task-form input[type="date"] {
+  appearance: none;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  block-size: 2.75rem;
+}
+
 .task-row__content--editing {
   grid-column: 2;
 }

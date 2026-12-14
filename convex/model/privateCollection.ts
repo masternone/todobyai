@@ -1,11 +1,26 @@
 import type { UserIdentity } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 
-export async function requireIdentity(ctx: QueryCtx | MutationCtx | ActionCtx) {
+export function deletedIdentity(ctx: QueryCtx, issuer: string, clerkUserId: string) {
+  return ctx.db
+    .query("deletedIdentities")
+    .withIndex("by_issuer_and_clerkUserId", (range) =>
+      range.eq("issuer", issuer).eq("clerkUserId", clerkUserId),
+    )
+    .unique();
+}
+
+export async function requireActiveIdentity(ctx: QueryCtx, issuer: string, clerkUserId: string) {
+  if (await deletedIdentity(ctx, issuer, clerkUserId))
+    throw new ConvexError("This account is no longer available.");
+}
+
+export async function requireIdentity(ctx: QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new ConvexError("Sign in to access Tasks.");
+  await requireActiveIdentity(ctx, identity.issuer, identity.subject);
   return identity;
 }
 

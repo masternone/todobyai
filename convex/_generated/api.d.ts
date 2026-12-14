@@ -10,6 +10,8 @@
 
 import type * as collectionSharing from "../collectionSharing.js";
 import type * as collections from "../collections.js";
+import type * as http from "../http.js";
+import type * as identityLifecycle from "../identityLifecycle.js";
 import type * as model_collectionAccess from "../model/collectionAccess.js";
 import type * as model_privateCollection from "../model/privateCollection.js";
 import type * as model_taskRevision from "../model/taskRevision.js";
@@ -20,6 +22,8 @@ import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server
 declare const fullApi: ApiFromModules<{
   collectionSharing: typeof collectionSharing;
   collections: typeof collections;
+  http: typeof http;
+  identityLifecycle: typeof identityLifecycle;
   "model/collectionAccess": typeof model_collectionAccess;
   "model/privateCollection": typeof model_privateCollection;
   "model/taskRevision": typeof model_taskRevision;

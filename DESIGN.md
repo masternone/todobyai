@@ -201,6 +201,7 @@ Buttons and fields use the medium radius. Task rows, Collection rows, dialogs, a
 - **Style:** Paper Surface fill, Control Rule Line border, Ink text, 6px radius, 44px minimum height, 12px horizontal padding.
 - **Focus:** 2px Prompt Teal Hover outline with 2px offset and a soft teal outer ring. Do not rely on border color alone.
 - **Required fields:** Title has a persistent required label, native required semantics, and an inline validation message.
+- **Due Date:** Keep the native date picker in Add Task and Edit Task. The empty and populated field should match Title's 44px height and fit its grid column, including padding and borders. On narrow screens, align both edges with Title and Note.
 - **Placeholder:** Use Quiet Ink at full opacity, keeping at least 4.5:1 contrast against Paper Surface.
 - **Edit focus:** Entering inline editing focuses Title. Cancel and Save return focus to Edit when the row remains in the list.
 - **Error / Disabled:** Disabled controls reduce opacity to 50% and use the standard not-allowed cursor. Error styling should use Overdue Rose text with Rose Wash only when a real validation error exists.
@@ -221,7 +222,17 @@ Buttons and fields use the medium radius. Task rows, Collection rows, dialogs, a
 
 - Place the labeled Collection name field and primary Create Collection action in a toolbar above the list. The controls sit side by side from 640px and stack on smaller screens.
 - Give each Collection one bordered row in a semantic list. Use the Task row's Paper Surface, Rule Line border, 8px radius, and 12px padding. Show the Collection name and Owner. At 768px and above, place actions beside the text. On smaller screens, place them below. Private shows a lock and an "Only you" label.
-- The row's Members button opens a native modal. Load the roster on open, and show the Add Member form inside the dialog for the Owner. Move focus to the dialog heading on open and return it to the Members button on close. Support Escape and a labeled close button.
+- Use the Task row's 44px square icon buttons with 16px Lucide icons, accessible names, and matching tooltips. Show Members (`Users`) on shared Collections and Rename (`Edit3`) for the Owner. Keep Save name and Cancel rename as text in the inline form.
+- Members opens a native modal and loads the roster. Focus the heading on open and return focus to the Members button on close. Support Escape and a labeled close button. Show “Email unavailable” when the Owner's email cannot be shown.
+- Owners see Add Member and two icon buttons beside each wrapping Member email. Remove Member uses the Delete Task trash can (`Trash2`). Transfer ownership uses the Move Task arrows (`ArrowRightLeft`). Keep the pair together. Owners can delete the Collection. Other Members can leave it.
+
+### Confirmation dialogs
+
+Use the same in-app confirmation dialog for Delete Task, Remove Member, Transfer ownership, Leave Collection, and Delete Collection. Center a Paper Surface panel up to 28rem wide over the dimmed backdrop. Wrap long names and email addresses. Put the secondary cancel action before the primary action and focus it first.
+
+Keep Members open behind its confirmation. Escape, a backdrop click, or Cancel dismisses only the confirmation. While a change is pending, disable both actions and show progress on the primary button. Disable confirmation while disconnected.
+
+Name the affected person or Collection. Explain that removal and leaving preserve Tasks, and that a former Owner stays as a Member after transfer. Before deleting a Collection, show its name, the server's exact Task count, and a warning that deletion is permanent for everyone.
 
 ### Toasts
 

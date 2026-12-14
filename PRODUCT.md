@@ -35,13 +35,14 @@ The public Splash Page provides sign-in and sign-up. Signed-in Users manage Task
 - Every User receives a permanently private Collection named Private, which cannot be shared, renamed, or deleted. Existing Tasks migrate there without losing data or privacy.
 - Owners manage membership and Collection names. All Members can perform every Task action, and a Task has the same fields, behavior, and Task State for everyone.
 - Owners add existing Users by entering a complete verified email address. Collection membership sends no invitation email and has no user search or acceptance step.
-- Manage Collections is a signed-in page at `/collections`. Its navigation link sits immediately before Tasks. The page puts creation controls above a list with one row per Collection. A row's Members action opens a dialog for viewing membership and, for Owners, adding a Member.
+- Manage Collections is a signed-in page at `/collections`, immediately before Tasks in navigation. Creation controls sit above the list. Each shared Collection has a Members action. Owners can also rename it. The Members dialog shows the roster and lets Owners add or remove Members, transfer ownership, or delete the Collection.
 - Creating or renaming a Collection and adding a Member use in-app confirmation toasts. Errors stay with the affected controls.
 - Each Task displays a Collection badge with Owner information available on hover, keyboard focus, or touch.
 - Task Filters include All, Past Due, and Due Today. A separate Collection Filter defaults to All Collections and can select one Collection in Tasks and Archive.
 - Task Sort options include Newest, Oldest, Recently Modified, By Due Date, and By Collection. By Collection orders Collection names A–Z, then Newest within each Collection. The Completed Section uses Recently Modified, except that By Collection groups it by Collection name and then Recently Modified.
 - Delete requires confirmation and permanently removes the Task from the User's accessible Tasks.
-- Members can leave or be removed without deleting Tasks. Owners transfer ownership before leaving, or delete the non-Private Collection with explicit confirmation, including when they are its only Member.
+- Confirm removal, leaving, ownership transfer, and Collection deletion in the app. Leaving or removing a Member preserves Tasks. Transferring ownership keeps the previous Owner as a Member. Deleting a non-Private Collection permanently removes all its Tasks for everyone, even when the Owner is its only Member.
+- [External identity deletion](docs/adr/0007-preserve-collections-after-owner-identity-deletion.md) preserves every Collection and Task. Once Convex processes Clerk's signed event, the deleted account loses access even with an older token. Remaining Members keep their Task access. Owner actions wait for manual recovery. Private and Collections without surviving Members remain inaccessible.
 - Stale revisions are rejected for edits, Task State changes, moves, and deletion. Preserve unsaved drafts after remote changes or deletion; clear Task data when access is revoked.
 - Changes require connectivity. During disconnection the last loaded list remains visible and is marked stale.
 

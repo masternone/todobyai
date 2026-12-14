@@ -1,10 +1,11 @@
 import { usePaginatedQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { Edit3, Lock, Plus, Users, X } from "lucide-react";
+import { ArrowRightLeft, Edit3, Lock, Plus, Trash2, Users, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import type { CollectionChoice, CollectionControls } from "./collectionChoices";
+import { ConfirmationDialog } from "./confirmationDialog";
 import { buttonClass, fieldClass, iconButton } from "./taskControls";
 import { Toast, useToast, type ToastNotice } from "./toast";
 
@@ -136,19 +137,19 @@ function CollectionEntry({
           <>
             <button
               aria-label={`Members of ${collection.name}`}
+              title={`Members of ${collection.name}`}
               aria-describedby={ownerLabel}
               aria-haspopup="dialog"
-              className={buttonClass()}
+              className={iconButton}
               ref={membersButton}
               onClick={() => setMembersOpen(true)}
               type="button"
             >
               <Users aria-hidden="true" size={16} />
-              Members
             </button>
             {collection.isOwner && !editing ? (
               <button
-                className={buttonClass()}
+                className={iconButton}
                 disabled={disabled}
                 ref={renameButton}
                 onClick={() => {
@@ -158,9 +159,9 @@ function CollectionEntry({
                 }}
                 type="button"
                 aria-label={`Rename ${collection.name}`}
+                title={`Rename ${collection.name}`}
               >
                 <Edit3 aria-hidden="true" size={16} />
-                Rename
               </button>
             ) : null}
           </>
@@ -248,9 +249,13 @@ function CollectionMembersDialog({
   const toast = useToast();
   const [pending, setPending] = useState(false);
   const [changeError, setChangeError] = useState<string>();
-  function confirmChange(message: string, run: () => Promise<unknown>) {
-    if (window.confirm(message)) void change(run);
-  }
+  const [confirmation, setConfirmation] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    pendingLabel: string;
+    run: () => Promise<unknown>;
+  }>();
   async function change(run: () => Promise<unknown>) {
     if (disabled || pending) return;
     setChangeError(undefined);
@@ -261,7 +266,21 @@ function CollectionMembersDialog({
       setChangeError(collectionError(error));
     } finally {
       setPending(false);
+      if (confirmation) {
+        setConfirmation(undefined);
+        requestAnimationFrame(() => heading.current?.focus());
+      }
     }
+  }
+  async function previewDeletion() {
+    const preview = await controls.previewDeletion(collection.id);
+    setConfirmation({
+      title: `Delete "${preview.name}"?`,
+      description: `This permanently deletes the Collection and all its Tasks (${preview.taskCount}) for everyone. This cannot be undone.`,
+      confirmLabel: "Delete Collection",
+      pendingLabel: "Deleting…",
+      run: () => controls.deleteCollection(collection.id, preview),
+    });
   }
   const members = usePaginatedQuery(
     api.collectionSharing.listMembers,
@@ -324,37 +343,52 @@ function CollectionMembersDialog({
             {members.results.map((member) => {
               const label = member.email ?? "Email unavailable";
               return (
-                <li key={member.id} className="wrap-anywhere px-3 py-2 text-sm">
-                  <span>{label}</span>
+                <li
+                  key={member.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                >
+                  <span className="min-w-0 wrap-anywhere">{label}</span>
                   {collection.isOwner ? (
                     <fieldset
-                      className="mt-2 flex min-w-0 flex-wrap gap-2"
+                      className="flex shrink-0 gap-1.5"
                       disabled={disabled || pending}
                       aria-label={`Manage ${label}`}
                     >
                       <button
                         type="button"
-                        className={buttonClass()}
+                        aria-label="Remove Member"
+                        aria-haspopup="dialog"
+                        title="Remove Member"
+                        className={iconButton}
                         onClick={() =>
-                          confirmChange(
-                            `Remove ${label} from "${collection.name}"? All Tasks will stay in the Collection.`,
-                            () => controls.removeMember(collection.id, member.id),
-                          )
+                          setConfirmation({
+                            title: `Remove ${label}?`,
+                            description: `They will lose access to "${collection.name}". All Tasks will stay in the Collection.`,
+                            confirmLabel: "Remove Member",
+                            pendingLabel: "Removing…",
+                            run: () => controls.removeMember(collection.id, member.id),
+                          })
                         }
                       >
-                        Remove Member
+                        <Trash2 aria-hidden="true" size={16} />
                       </button>
                       <button
                         type="button"
-                        className={buttonClass()}
+                        aria-label="Transfer ownership"
+                        aria-haspopup="dialog"
+                        title="Transfer ownership"
+                        className={iconButton}
                         onClick={() =>
-                          confirmChange(
-                            `Transfer ownership of "${collection.name}" to ${label}? You will stay as a Member.`,
-                            () => controls.transfer(collection.id, member.id),
-                          )
+                          setConfirmation({
+                            title: `Transfer ownership to ${label}?`,
+                            description: `They will become the Owner of "${collection.name}". You will stay as a Member.`,
+                            confirmLabel: "Transfer ownership",
+                            pendingLabel: "Transferring…",
+                            run: () => controls.transfer(collection.id, member.id),
+                          })
                         }
                       >
-                        Transfer ownership
+                        <ArrowRightLeft aria-hidden="true" size={16} />
                       </button>
                     </fieldset>
                   ) : null}
@@ -398,7 +432,8 @@ function CollectionMembersDialog({
                 type="button"
                 className={buttonClass()}
                 disabled={disabled || pending}
-                onClick={() => void change(() => controls.deleteCollection(collection.id))}
+                aria-haspopup="dialog"
+                onClick={() => void change(previewDeletion)}
               >
                 Delete Collection
               </button>
@@ -408,11 +443,15 @@ function CollectionMembersDialog({
               type="button"
               className={buttonClass()}
               disabled={disabled || pending}
+              aria-haspopup="dialog"
               onClick={() =>
-                confirmChange(
-                  `Leave "${collection.name}"? You will lose access. All Tasks will stay in the Collection.`,
-                  () => controls.leave(collection.id),
-                )
+                setConfirmation({
+                  title: `Leave "${collection.name}"?`,
+                  description: "You will lose access. All Tasks will stay in the Collection.",
+                  confirmLabel: "Leave Collection",
+                  pendingLabel: "Leaving…",
+                  run: () => controls.leave(collection.id),
+                })
               }
             >
               Leave Collection
@@ -421,6 +460,24 @@ function CollectionMembersDialog({
         </div>
       </div>
       <Toast notice={toast.notice} dismiss={toast.dismiss} />
+      <ConfirmationDialog
+        open={Boolean(confirmation)}
+        title={confirmation?.title ?? ""}
+        description={confirmation?.description ?? ""}
+        cancelLabel="Cancel"
+        confirmLabel={confirmation?.confirmLabel ?? ""}
+        pendingLabel={confirmation?.pendingLabel}
+        pending={pending}
+        confirmDisabled={disabled}
+        statusMessage={disabled ? "Disconnected. Reconnect to make changes." : undefined}
+        errorMessage={null}
+        onCancel={() => {
+          if (!pending) setConfirmation(undefined);
+        }}
+        onConfirm={() => {
+          if (confirmation) void change(confirmation.run);
+        }}
+      />
     </dialog>
   );
 }
