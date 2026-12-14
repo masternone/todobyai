@@ -13,7 +13,11 @@ import { mutation, query, type MutationCtx } from "./_generated/server";
 import { ensurePrivateCollection, requireIdentity } from "./model/privateCollection";
 import { requireTaskRevision, taskRevision } from "./model/taskRevision";
 import schema, { taskFields, taskState } from "./schema";
-import { accessibleCollections, requireCollectionAccess } from "./model/collectionAccess";
+import {
+  accessibleCollections,
+  recordCollectionChange,
+  requireCollectionAccess,
+} from "./model/collectionAccess";
 
 const editableFields = {
   title: taskFields.title,
@@ -45,7 +49,8 @@ export const create = mutation({
     const identity = await requireIdentity(ctx);
     const fields = normalizeTaskDraft(args);
     const { collectionId } = args;
-    await requireCollectionAccess(ctx, identity, collectionId);
+    const collection = await requireCollectionAccess(ctx, identity, collectionId);
+    await recordCollectionChange(ctx, collection, 1);
     const now = new Date().toISOString();
     return ctx.db.insert("tasks", {
       ...fields,
@@ -66,16 +71,17 @@ async function requireAccessibleTask(
   const identity = await requireIdentity(ctx);
   const task = await ctx.db.get("tasks", taskId);
   if (!task) throw new ConvexError("Task not found.");
-  await requireCollectionAccess(ctx, identity, task.collectionId, deniedMessage);
-  return { task, identity };
+  const collection = await requireCollectionAccess(ctx, identity, task.collectionId, deniedMessage);
+  return { task, identity, collection };
 }
 
 export const edit = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, fields: v.object(editableFields).partial() },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, fields }) => {
-    const { task } = await requireAccessibleTask(ctx, taskId);
+    const { task, collection } = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
+    await recordCollectionChange(ctx, collection);
     await ctx.db.patch("tasks", taskId, {
       ...editTaskFields(task, fields),
       revision,
@@ -89,9 +95,10 @@ export const move = mutation({
   args: { taskId: v.id("tasks"), expectedRevision, state: taskState },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision, state }) => {
-    const { task } = await requireAccessibleTask(ctx, taskId);
+    const { task, collection } = await requireAccessibleTask(ctx, taskId);
     const revision = requireTaskRevision(task, expectedRevision);
     if (canChangeTaskState(task.taskState, state)) {
+      await recordCollectionChange(ctx, collection);
       await ctx.db.patch("tasks", taskId, {
         taskState: state,
         revision,
@@ -114,7 +121,7 @@ export const moveToCollection = mutation({
     ctx,
     { taskId, sourceCollectionId, destinationCollectionId, expectedRevision },
   ) => {
-    const { task, identity } = await requireAccessibleTask(
+    const { task, identity, collection } = await requireAccessibleTask(
       ctx,
       taskId,
       taskCollectionMoveErrors.sourceUnavailable,
@@ -134,6 +141,8 @@ export const moveToCollection = mutation({
       destinationCollectionId,
       taskCollectionMoveErrors.destinationUnavailable,
     );
+    await recordCollectionChange(ctx, collection, -1);
+    await recordCollectionChange(ctx, destination, 1);
     await ctx.db.patch("tasks", taskId, { collectionId: destination._id, revision });
     return destination.name;
   },
@@ -143,8 +152,9 @@ export const remove = mutation({
   args: { taskId: v.id("tasks"), expectedRevision },
   returns: v.null(),
   handler: async (ctx, { taskId, expectedRevision }) => {
-    const { task } = await requireAccessibleTask(ctx, taskId);
+    const { task, collection } = await requireAccessibleTask(ctx, taskId);
     requireTaskRevision(task, expectedRevision);
+    await recordCollectionChange(ctx, collection, -1);
     await ctx.db.delete("tasks", taskId);
     return null;
   },

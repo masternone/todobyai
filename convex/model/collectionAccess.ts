@@ -1,8 +1,20 @@
 import type { UserIdentity } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { findUser } from "./privateCollection";
+
+export async function recordCollectionChange(
+  ctx: MutationCtx,
+  collection: Doc<"collections">,
+  taskDelta = 0,
+) {
+  if (collection.kind === "private") return;
+  await ctx.db.patch("collections", collection._id, {
+    contentRevision: (collection.contentRevision ?? 0) + 1,
+    taskCount: collection.taskCount === undefined ? undefined : collection.taskCount + taskDelta,
+  });
+}
 
 export function ownedCollections(ctx: QueryCtx, userId: Id<"users">) {
   return ctx.db

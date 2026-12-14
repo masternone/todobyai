@@ -70,7 +70,7 @@ export class ConvexReadBoundary extends Component<{
   state = { failed: false, accessDenied: false };
 
   static getDerivedStateFromError(error: unknown) {
-    return { failed: true, accessDenied: isTaskAccessError(error) };
+    return { failed: true, accessDenied: taskAccessFailure(error) !== undefined };
   }
 
   render() {
@@ -78,8 +78,9 @@ export class ConvexReadBoundary extends Component<{
   }
 }
 
-export function isTaskAccessError(error: unknown): boolean {
+export function taskAccessFailure(error: unknown) {
   const reason =
     error instanceof ConvexError ? error.data : error instanceof Error ? error.message : "";
-  return reason === "Sign in to access Tasks." || reason === "Task access denied.";
+  if (reason === "Sign in to access Tasks.") return "session";
+  if (reason === "Task access denied.") return "task";
 }

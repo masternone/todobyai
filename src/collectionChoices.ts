@@ -33,4 +33,8 @@ export type CollectionControls = {
   create: (name: string) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   addMember: (id: string, email: string) => Promise<"added" | "already-member">;
+  removeMember: (id: string, memberId: string) => Promise<null>;
+  transfer: (id: string, memberId: string) => Promise<null>;
+  leave: (id: string) => Promise<null>;
+  deleteCollection: (id: string) => Promise<void>;
 };
