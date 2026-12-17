@@ -586,6 +586,15 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await collectionFilter.selectOption(ownerCollectionId);
     await taskSort.selectOption("By Collection");
     await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await bobPage.context().setOffline(true);
+    await expect(
+      bobPage.getByRole("status").filter({ hasText: /Disconnected. Showing/ }),
+    ).toBeVisible();
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await bobPage.context().setOffline(false);
+    await expect(bobPage.getByRole("button", { name: "Add Task" })).toBeEnabled();
+    await expect(collectionFilter).toHaveValue(ownerCollectionId);
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
     await expect(otherSession.getByLabel("Collection Filter")).toHaveValue("");
     await expect(otherSession.getByLabel("Task Sort")).toHaveValue("Newest");
     for (const width of [390, 768, 1280]) {

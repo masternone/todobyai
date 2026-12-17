@@ -159,7 +159,7 @@ function LivePrivateTasks({
   const subscribe =
     isAuthenticated &&
     !denied &&
-    (!collectionFilter || collections?.some(({ id }) => id === collectionFilter));
+    (!collectionFilter || !collections || collections.some(({ id }) => id === collectionFilter));
   const tasks = usePrivateTaskList(
     subscribe ? { state, sort, ...listFilters } : "skip",
     matchesSnapshot ? initialTasks : undefined,
