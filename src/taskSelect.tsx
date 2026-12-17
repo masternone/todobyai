@@ -17,7 +17,7 @@ export function TaskSelect({
       <span className="text-xs font-bold text-ink-muted">{label}</span>
       <select
         {...props}
-        className={cx(fieldClass, "task-select task-select--custom min-w-0 disabled:opacity-50")}
+        className={cx(fieldClass, "task-select task-select--custom min-w-0")}
         suppressHydrationWarning
       >
         <button type="button">

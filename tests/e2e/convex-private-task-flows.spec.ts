@@ -326,6 +326,9 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await draftDialog.getByRole("textbox", { name: "Note" }).fill("Draft kept through reconnect");
     await alicePage.context().setOffline(true);
     await expect(draftDialog.getByRole("status")).toContainText("Disconnected");
+    const disabledNote = draftDialog.getByRole("textbox", { name: "Note" });
+    await expect(disabledNote).toHaveCSS("cursor", "not-allowed");
+    await expect(disabledNote).toHaveCSS("opacity", "0.5");
     await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await taskRow(otherSession, edited).getByRole("button", { name: "Edit Task" }).click();
     await remoteEditor.getByRole("textbox", { name: "Note" }).fill("Changed while disconnected");
