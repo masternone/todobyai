@@ -1,11 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, mutation, query } from "./_generated/server";
-import {
-  accessibleCollections,
-  ownedCollections,
-  requireCollectionOwner,
-} from "./model/collectionAccess";
+import { accessibleCollections, requireCollectionOwner } from "./model/collectionAccess";
 import {
   deletedIdentity,
   ensurePrivateCollection,
@@ -69,9 +65,6 @@ export const create = mutation({
       .withIndex("by_ownerUserId_and_name", (q) => q.eq("ownerUserId", user._id).eq("name", name))
       .unique();
     if (duplicate) throw new ConvexError("You already own a Collection with this name.");
-    const owned = await ownedCollections(ctx, user._id);
-    if (owned.length >= 100)
-      throw new ConvexError("You can own up to 100 Collections, including Private.");
     return ctx.db.insert("collections", {
       name,
       kind: "shared",

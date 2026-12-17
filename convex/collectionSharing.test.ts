@@ -38,6 +38,31 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("lists owned and transferred Collections past the previous 100-Collection cap", async () => {
+  const { alice, bob, collectionId } = await setup();
+  for (let index = 0; index < 101; index++)
+    await bob.mutation(api.collections.create, { name: "List " + index });
+  await alice.mutation(internal.collectionSharing.grantMembership, {
+    collectionId,
+    clerkUserId: "bob",
+    email: bobEmail,
+  });
+  const {
+    page: [member],
+  } = await alice.query(api.collectionSharing.listMembers, { collectionId, ...pagination });
+  await alice.mutation(api.collectionSharing.transfer, { collectionId, memberId: member.id });
+  const choices = await bob.query(api.collections.list, {});
+  expect(choices).toHaveLength(103);
+  expect(choices.every((choice) => choice.isOwner)).toBe(true);
+  const taskId = await bob.mutation(api.privateTasks.create, {
+    collectionId,
+    title: "Transferred",
+  });
+  expect((await bob.query(api.privateTasks.list, pagination)).page.map((task) => task.id)).toEqual([
+    taskId,
+  ]);
+});
+
 describe("Clerk identity deletion", () => {
   const secret = `whsec_${btoa("test-endpoint-secret")}`;
   const endpoint = "/clerk/webhook";
