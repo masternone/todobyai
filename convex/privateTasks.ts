@@ -285,7 +285,14 @@ export const list = query({
     if (orderBy !== "By Due Date" && filter !== "All") {
       ordered = ordered.filterWith(async (task) => matchesTaskFilter(task, filter, today));
     }
-    const result = await ordered.paginate(paginationOpts);
+    // usePaginatedQuery supplies cursors and page size but no read budgets.
+    // This is a convex-helpers merged stream. Keep all caller options, including
+    // explicit limits and the endCursor used to refresh a fixed page.
+    const result = await ordered.paginate({
+      maximumRowsRead: 1024,
+      maximumBytesRead: 4 * 1024 * 1024,
+      ...paginationOpts,
+    });
 
     return {
       ...result,
