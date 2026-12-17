@@ -8,7 +8,7 @@ import {
   normalizeTaskDraft,
   taskCollectionMoveErrors,
 } from "../src/domain/task";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { ensurePrivateCollection, requireIdentity } from "./model/privateCollection";
 import { requireTaskRevision, taskRevision } from "./model/taskRevision";
@@ -160,6 +160,21 @@ export const remove = mutation({
   },
 });
 
+function projectTask(task: Doc<"tasks">) {
+  const { _id, collectionId, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
+  return {
+    id: _id,
+    collectionId,
+    title,
+    note,
+    dueDate,
+    createdDate,
+    modifiedDate,
+    taskState,
+    revision: taskRevision(task),
+  };
+}
+
 export const get = query({
   args: { taskId: v.id("tasks"), refresh: v.optional(v.number()) },
   returns: v.union(taskResult, v.null()),
@@ -168,18 +183,7 @@ export const get = query({
     const task = await ctx.db.get("tasks", taskId);
     if (!task) return null;
     await requireCollectionAccess(ctx, identity, task.collectionId);
-    const { _id, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
-    return {
-      id: _id,
-      collectionId: task.collectionId,
-      title,
-      note,
-      dueDate,
-      createdDate,
-      modifiedDate,
-      taskState,
-      revision: taskRevision(task),
-    };
+    return projectTask(task);
   },
 });
 
@@ -288,29 +292,7 @@ export const list = query({
 
     return {
       ...result,
-      page: result.page.map(
-        ({
-          _id,
-          collectionId,
-          title,
-          note,
-          dueDate,
-          taskState,
-          createdDate,
-          modifiedDate,
-          revision,
-        }) => ({
-          id: _id,
-          collectionId,
-          revision: taskRevision({ revision }),
-          title,
-          note,
-          dueDate,
-          taskState,
-          createdDate,
-          modifiedDate,
-        }),
-      ),
+      page: result.page.map(projectTask),
     };
   },
 });
