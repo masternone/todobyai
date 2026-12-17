@@ -17,6 +17,10 @@ export const taskFields = {
 };
 
 export default defineSchema({
+  legacyTaskImports: defineTable({
+    issuer: v.string(),
+    mapping: v.array(v.object({ legacyId: v.string(), taskId: v.id("tasks") })),
+  }),
   deletedIdentities: defineTable({
     issuer: v.string(),
     clerkUserId: v.string(),

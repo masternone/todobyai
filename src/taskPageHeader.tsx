@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Archive, Inbox } from "lucide-react";
 import type { RefObject } from "react";
-import { taskBackend } from "./taskBackend";
 import { buttonClass } from "./taskControls";
 
 const linkStyles = {
@@ -31,11 +30,10 @@ export function TaskPageHeader({
         </h1>
       </div>
       <nav className="flex flex-wrap items-center gap-2" aria-label="Task views">
-        {taskBackend === "convex" ? (
-          <Link {...linkStyles} to="/collections">
-            Manage Collections
-          </Link>
-        ) : null}
+        <Link {...linkStyles} to="/collections">
+          Manage Collections
+        </Link>
+
         <Link {...linkStyles} to="/task">
           <Inbox size={16} />
           Tasks

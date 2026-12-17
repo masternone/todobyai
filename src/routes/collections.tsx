@@ -1,8 +1,7 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { RequireSignedIn } from "../auth";
 import { TaskAppShell } from "../taskApp";
-import { taskBackend } from "../taskBackend";
 import { TaskPageHeader } from "../taskPageHeader";
 
 const ConvexCollectionView = lazy(() =>
@@ -10,9 +9,6 @@ const ConvexCollectionView = lazy(() =>
 );
 
 export const Route = createFileRoute("/collections")({
-  beforeLoad: () => {
-    if (taskBackend === "libsql") throw redirect({ to: "/task", replace: true });
-  },
   head: () => ({ meta: [{ title: "Manage Collections | Todo by AI" }] }),
   component: CollectionsRoute,
 });

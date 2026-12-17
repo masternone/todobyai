@@ -1,7 +1,6 @@
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import React, { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
+import { Navigate, useLocation } from "@tanstack/react-router";
+import React, { lazy, Suspense, useContext, useMemo } from "react";
 import { AuthContext, type AuthContextValue } from "./authContext";
-import { taskBackend } from "./taskBackend";
 
 const ClerkAuthProvider = lazy(() =>
   import("./clerkAuth").then((module) => ({ default: module.ClerkAuthProvider })),
@@ -9,17 +8,9 @@ const ClerkAuthProvider = lazy(() =>
 const ClerkAuthActionButton = lazy(() =>
   import("./clerkAuth").then((module) => ({ default: module.ClerkAuthActionButton })),
 );
-const testUserStorageKey = "todo-by-ai-test-user";
-const defaultTestUserId = "test-user";
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
-const useTestAuth =
-  taskBackend === "libsql" && import.meta.env.VITE_TODO_BY_AI_AUTH_MODE === "test";
 
 export function AuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
-  if (useTestAuth) {
-    return <TestAuthProvider>{children}</TestAuthProvider>;
-  }
-
   if (!clerkPublishableKey) {
     return <MissingAuthProvider>{children}</MissingAuthProvider>;
   }
@@ -79,7 +70,7 @@ export function AuthActionButton({
 }: AuthActionButtonProps) {
   const auth = useAppAuth();
 
-  if (!useTestAuth && clerkPublishableKey) {
+  if (clerkPublishableKey) {
     return (
       <ClerkAuthActionButton className={className} intent={intent} redirectTo={redirectTo}>
         {children}
@@ -106,53 +97,6 @@ export function AuthActionButton({
   );
 }
 
-function TestAuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
-  const navigate = useNavigate();
-  const [userId, setUserId] = useState<string | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  useEffect(() => {
-    setUserId(window.localStorage.getItem(testUserStorageKey));
-    setIsLoaded(true);
-  }, []);
-
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      isLoaded,
-      isSignedIn: Boolean(userId),
-      userId,
-      signIn: (redirectTo = "/task") => {
-        setTestUserIdentity(window.localStorage.getItem(testUserStorageKey) ?? defaultTestUserId);
-        setUserId(window.localStorage.getItem(testUserStorageKey));
-        window.location.href = redirectTo;
-      },
-      signUp: (redirectTo = "/task") => {
-        setTestUserIdentity(window.localStorage.getItem(testUserStorageKey) ?? defaultTestUserId);
-        setUserId(window.localStorage.getItem(testUserStorageKey));
-        window.location.href = redirectTo;
-      },
-      signOut: () => {
-        window.localStorage.removeItem(testUserStorageKey);
-        clearTestUserIdentity();
-        setUserId(null);
-        void navigate({ to: "/" });
-      },
-    }),
-    [isLoaded, userId, navigate],
-  );
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-function setTestUserIdentity(userId: string) {
-  window.localStorage.setItem(testUserStorageKey, userId);
-  document.cookie = `${testUserStorageKey}=${encodeURIComponent(userId)}; Path=/; SameSite=Lax`;
-}
-
-function clearTestUserIdentity() {
-  document.cookie = `${testUserStorageKey}=; Path=/; Max-Age=0; SameSite=Lax`;
-}
-
 function MissingAuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -177,7 +121,7 @@ function SignInRequired({ returnTo }: Readonly<{ returnTo: string }>) {
         <h1 className="text-4xl font-bold tracking-normal text-ink-strong">
           Sign in to Todo by AI
         </h1>
-        {!useTestAuth && !clerkPublishableKey ? (
+        {!clerkPublishableKey ? (
           <p className="max-w-2xl text-danger">
             Authentication is not configured. Add VITE_CLERK_PUBLISHABLE_KEY to run protected Task
             routes locally.
