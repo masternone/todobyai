@@ -1,14 +1,14 @@
 import { auth } from "@clerk/tanstack-react-start/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../../convex/_generated/api";
-import type { PrivateTaskSnapshot } from "../client/convexTaskClient";
+import type { TaskSnapshot } from "../client/convexTaskClient";
 import { getConvexTaskUrl } from "../taskBackend";
 import { defaultTaskSort, type TaskViewName } from "../taskAppState";
 
-export async function loadPrivateTasksForClerkSession(
+export async function loadTasksForClerkSession(
   view: TaskViewName,
   pageSize: number,
-): Promise<PrivateTaskSnapshot | null> {
+): Promise<TaskSnapshot | null> {
   const { userId, sessionId, getToken } = await auth();
   if (!userId || !sessionId) return null;
 

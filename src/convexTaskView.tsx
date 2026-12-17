@@ -10,10 +10,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  privateTaskPageSize,
-  type PrivateTask,
-  type PrivateTaskListOptions,
-  type PrivateTaskSnapshot,
+  taskPageSize,
+  type TaskRecord,
+  type TaskListOptions,
+  type TaskSnapshot,
 } from "./client/convexTaskClient";
 import {
   ConvexReadBoundary,
@@ -40,7 +40,7 @@ export function ConvexTaskView({
   snapshot,
 }: {
   view: TaskViewName;
-  snapshot: PrivateTaskSnapshot | null;
+  snapshot: TaskSnapshot | null;
 }) {
   const { isSignedIn, sessionId, userId } = useAuth();
   if (!isSignedIn || !sessionId || !userId) return null;
@@ -62,7 +62,7 @@ function ConvexTaskSession({
   initialTasks,
 }: {
   view: TaskViewName;
-  initialTasks?: PrivateTask[];
+  initialTasks?: TaskRecord[];
 }) {
   const controls = useTaskViewControls(view);
   const [attempt, setAttempt] = useState(0);
@@ -85,7 +85,7 @@ function ConvexTaskSession({
       )}
     >
       <ConvexSessionClient>
-        <LivePrivateTasks
+        <LiveTasks
           controls={controls}
           initialTasks={attempt === 0 ? initialTasks : undefined}
           onRetry={retry}
@@ -95,13 +95,13 @@ function ConvexTaskSession({
   );
 }
 
-function LivePrivateTasks({
+function LiveTasks({
   controls,
   initialTasks,
   onRetry,
 }: {
   controls: TaskViewControls;
-  initialTasks?: PrivateTask[];
+  initialTasks?: TaskRecord[];
   onRetry: () => void;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -158,11 +158,11 @@ function LivePrivateTasks({
     isAuthenticated &&
     !denied &&
     (!collectionFilter || !collections || collections.some(({ id }) => id === collectionFilter));
-  const tasks = usePrivateTaskList(
+  const tasks = useTaskList(
     subscribe ? { state, sort, ...listFilters } : "skip",
     matchesSnapshot ? initialTasks : undefined,
   );
-  const completed = usePrivateTaskList(
+  const completed = useTaskList(
     subscribe && view === "Tasks" && showCompleted
       ? { state: "Completed", sort: sort === "By Collection" ? sort : undefined, ...listFilters }
       : "skip",
@@ -291,7 +291,7 @@ function LivePrivateTasks({
   );
 }
 
-type LiveTaskList = Omit<TaskViewList, "tasks"> & { tasks: PrivateTask[] };
+type LiveTaskList = Omit<TaskViewList, "tasks"> & { tasks: TaskRecord[] };
 
 function withCollections(
   list: LiveTaskList,
@@ -306,15 +306,12 @@ function withCollections(
   return { ...list, tasks };
 }
 
-function usePrivateTaskList(
-  options: PrivateTaskListOptions | "skip",
-  initialTasks?: PrivateTask[],
-): LiveTaskList {
+function useTaskList(options: TaskListOptions | "skip", initialTasks?: TaskRecord[]): LiveTaskList {
   const [loadedOnce, setLoadedOnce] = useState(false);
-  const cache = useRef<{ key: string; tasks: PrivateTask[] } | null>(null);
+  const cache = useRef<{ key: string; tasks: TaskRecord[] } | null>(null);
   const queryKey = options === "skip" ? "skip" : JSON.stringify({ ...options, refresh: undefined });
   const pages = usePaginatedQuery(api.privateTasks.list, options, {
-    initialNumItems: privateTaskPageSize,
+    initialNumItems: taskPageSize,
   });
   const loadingFirst = pages.status === "LoadingFirstPage";
 
@@ -331,7 +328,7 @@ function usePrivateTaskList(
       ? { ...options, undated: true as const }
       : "skip";
   const undated = usePaginatedQuery(api.privateTasks.list, undatedOptions, {
-    initialNumItems: privateTaskPageSize,
+    initialNumItems: taskPageSize,
   });
   const next = undatedOptions === "skip" ? pages : undated;
   const pending =
@@ -353,7 +350,7 @@ function usePrivateTaskList(
     isLoading: loadingFirst || (undatedOptions !== "skip" && undated.status === "LoadingFirstPage"),
     loadMore:
       next.status === "CanLoadMore" || pending
-        ? { run: () => next.loadMore(privateTaskPageSize), pending }
+        ? { run: () => next.loadMore(taskPageSize), pending }
         : undefined,
   };
 }
