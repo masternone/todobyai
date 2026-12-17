@@ -446,9 +446,9 @@ describe("Private Tasks", () => {
         fields: { title: "Newer" },
       });
       const before = await alice.query(api.privateTasks.get, { taskId });
-      await expect(
-        alice.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state }),
-      ).rejects.toThrow("Task changed.");
+      const stale = alice.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state });
+      await expect(stale).rejects.toThrow("Task changed.");
+      await expect(stale).rejects.not.toThrow("Newer");
       await expect(
         alice.mutation(api.privateTasks.remove, { taskId, expectedRevision: 0 }),
       ).rejects.toThrow("Task changed.");
