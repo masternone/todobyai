@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useLayoutEffect, useId, useRef } from "react";
 import { buttonClass } from "./taskControls";
 
 export function ConfirmationDialog({
@@ -33,7 +33,7 @@ export function ConfirmationDialog({
   const descriptionId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) {
       return;

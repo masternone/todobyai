@@ -754,8 +754,11 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await collectionFilter.selectOption(ownerCollectionId);
     await taskSort.selectOption("By Collection");
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Move to Collection" }).click();
+    await taskRow(otherSession, sharedTitle).getByRole("button", { name: "Delete Task" }).click();
+    await expect(deleteDialog(otherSession)).toBeVisible();
     await moveDestination.selectOption({ label: "Private" });
     await confirmMove.click();
+    await expect(deleteDialog(otherSession)).toHaveCount(0);
     await expect(moveDialog).toBeHidden();
     await expect(collectionFilter).toHaveValue(ownerCollectionId);
     await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);

@@ -50,7 +50,9 @@ const emptyListText: Record<TaskState, string> = {
   Completed: "No completed tasks match this filter.",
   Archived: "No archived tasks yet.",
 };
-type DeleteConfirmation = TaskListItem | null;
+type DeleteConfirmation = Pick<TaskListItem, "id" | "title" | "revision"> & {
+  collectionId?: string;
+};
 type TaskRowActions = {
   disabled?: boolean;
   onEdit: (task: TaskListItem, trigger: HTMLButtonElement) => void;
@@ -97,9 +99,9 @@ export function TaskView({
   displayControlsDisabled = changesDisabled,
   actionNotice,
   connectionMessage,
-  editedTask,
-  editorRevoked,
-  onEditTaskChange,
+  observedTask,
+  accessRevoked,
+  onObservedTaskChange,
 }: {
   controls: TaskViewControls;
   collections?: CollectionChoice[];
@@ -107,9 +109,9 @@ export function TaskView({
   displayControlsDisabled?: boolean;
   actionNotice?: string;
   connectionMessage?: string;
-  editedTask?: TaskListItem | null;
-  editorRevoked?: boolean;
-  onEditTaskChange?: (editing: { id: string; collectionId?: string } | null) => void;
+  observedTask?: TaskListItem | null;
+  accessRevoked?: boolean;
+  onObservedTaskChange?: (editing: { id: string; collectionId?: string } | null) => void;
   actions?: TaskActions;
   lists: Partial<Record<TaskState, TaskViewList>>;
   isLoading: boolean;
@@ -122,7 +124,7 @@ export function TaskView({
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   function closeEditor() {
     setEditingTask(null);
-    onEditTaskChange?.(null);
+    onObservedTaskChange?.(null);
     const trigger = editTrigger.current;
     window.requestAnimationFrame(() => {
       (trigger?.isConnected && !trigger.disabled ? trigger : headingRef.current)?.focus();
@@ -132,7 +134,7 @@ export function TaskView({
   const collectionUnavailable = Boolean(
     collectionFilter && collections && !collections.some(({ id }) => id === collectionFilter),
   );
-  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -146,16 +148,22 @@ export function TaskView({
   const moveToCollection = actions?.moveTaskToCollection;
   const toast = useToast();
 
+  function closeDelete() {
+    setDeleteConfirmation(null);
+    setDeleteError(null);
+    onObservedTaskChange?.(null);
+  }
+
   useLayoutEffect(() => {
-    if (editorRevoked && editingTask) closeEditor();
+    if (accessRevoked && editingTask) closeEditor();
+    if (accessRevoked && deleteConfirmation) closeDelete();
     if (!collections) return;
     const lost = (collectionId?: string) =>
       collectionId && !collections.some(({ id }) => id === collectionId);
     if (lost(composer.draft.collectionId)) composer.cancel();
     if (lost(collectionMove?.sourceCollectionId)) setCollectionMove(null);
-    if (lost(deleteConfirmation?.collection?.id)) {
-      setDeleteConfirmation(null);
-      setDeleteError(null);
+    if (lost(deleteConfirmation?.collectionId)) {
+      closeDelete();
       deleteReturnFocusRef.current = null;
     }
   });
@@ -178,7 +186,7 @@ export function TaskView({
     setDeleteError(null);
     try {
       await actions.deleteTask(taskId, deleteConfirmation.revision);
-      setDeleteConfirmation(null);
+      closeDelete();
       window.requestAnimationFrame(() => {
         const target = deleteReturnFocusRef.current;
         (target?.isConnected ? target : headingRef.current)?.focus();
@@ -222,8 +230,8 @@ export function TaskView({
           key={editingTask.id}
           task={editingTask}
           current={
-            onEditTaskChange
-              ? editedTask
+            onObservedTaskChange
+              ? observedTask
               : (Object.values(lists)
                   .flatMap((list) => list?.tasks ?? [])
                   .find((task) => task.id === editingTask.id) ?? editingTask)
@@ -295,7 +303,7 @@ export function TaskView({
                 onEdit: (task, trigger) => {
                   editTrigger.current = trigger;
                   setEditingTask(task);
-                  onEditTaskChange?.({ id: task.id, collectionId: task.collection?.id });
+                  onObservedTaskChange?.({ id: task.id, collectionId: task.collection?.id });
                 },
                 onDelete: (task) => {
                   const row = document.activeElement?.closest("article");
@@ -303,7 +311,9 @@ export function TaskView({
                   deleteReturnFocusRef.current =
                     neighbor?.querySelector("button:not(:disabled)") ?? null;
                   setDeleteError(null);
-                  setDeleteConfirmation(task);
+                  const { id, title, revision, collection } = task;
+                  setDeleteConfirmation({ id, title, revision, collectionId: collection?.id });
+                  onObservedTaskChange?.({ id, collectionId: collection?.id });
                 },
                 onMove: actions.moveTask,
                 onMoveToCollection:
@@ -357,7 +367,7 @@ export function TaskView({
         pending={deleting}
         title={deleteConfirmation ? `Delete "${deleteConfirmation.title}"?` : "Delete Task?"}
         onCancel={() => {
-          if (!deleting) setDeleteConfirmation(null);
+          if (!deleting) closeDelete();
         }}
         onConfirm={() => void confirmDelete()}
       />

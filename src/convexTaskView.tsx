@@ -109,34 +109,35 @@ function LivePrivateTasks({
   const { client, connection, connected } = useConvexTaskConnection();
   const [commandError, setCommandError] = useState<string | undefined>();
   const [denied, setDenied] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; collectionId?: string } | null>(null);
+  const [observed, setObserved] = useState<{ id: string; collectionId?: string } | null>(null);
   const refresh = connection.connectionCount;
   const collections = useQuery(
     api.collections.list,
     isAuthenticated && !denied ? { refresh } : "skip",
   );
-  const editor = useQueryResult({
+  const observation = useQueryResult({
     query: api.privateTasks.get,
     args:
-      isAuthenticated && !denied && editing
-        ? { taskId: editing.id as Id<"tasks">, refresh }
+      isAuthenticated && !denied && observed
+        ? { taskId: observed.id as Id<"tasks">, refresh }
         : "skip",
   });
-  if (editor.status === "error" && taskAccessFailure(editor.error) !== "task") throw editor.error;
-  const editedTask = editor.status === "success" ? editor.data : undefined;
-  const editorRevoked =
-    editor.status === "error" ||
+  if (observation.status === "error" && taskAccessFailure(observation.error) !== "task")
+    throw observation.error;
+  const observedTask = observation.status === "success" ? observation.data : undefined;
+  const accessRevoked =
+    observation.status === "error" ||
     Boolean(
-      editing &&
-      editedTask === null &&
+      observed &&
+      observedTask === null &&
       collections &&
-      !collections.some(({ id }) => id === editing.collectionId),
+      !collections.some(({ id }) => id === observed.collectionId),
     );
   useLayoutEffect(() => {
-    if (editing && editedTask && editing.collectionId !== editedTask.collectionId) {
-      setEditing({ id: editing.id, collectionId: editedTask.collectionId });
+    if (observed && observedTask && observed.collectionId !== observedTask.collectionId) {
+      setObserved({ id: observed.id, collectionId: observedTask.collectionId });
     }
-  }, [editing, editedTask]);
+  }, [observed, observedTask]);
   useCollectionOwnerInfo(isAuthenticated && connected && !denied);
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
@@ -192,7 +193,7 @@ function LivePrivateTasks({
     collections !== undefined &&
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
-    (!editing || editedTask !== undefined);
+    (!observed || observedTask !== undefined);
   async function command<T>(
     run: () => Promise<T>,
     stateAction?: "restore" | "complete" | "archive",
@@ -271,9 +272,9 @@ function LivePrivateTasks({
       actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
       displayControlsDisabled={!connected}
-      editedTask={editedTask}
-      editorRevoked={editorRevoked}
-      onEditTaskChange={setEditing}
+      observedTask={observedTask}
+      accessRevoked={accessRevoked}
+      onObservedTaskChange={setObserved}
       connectionMessage={
         !connected
           ? connection.inflightMutations > 0
