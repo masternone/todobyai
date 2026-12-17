@@ -1,6 +1,6 @@
 # Move an existing Task database to Convex
 
-The importer handles a single family database with 1 to 500 Clerk-owned Tasks in one transaction. Use Node 24 or later. The target may have provisioned Users and Private Collections. It must have no Tasks before the first import. Stop if the target already contains work, the snapshot exceeds Convex transaction limits, or the source belongs to another Clerk instance. Never clear a deployment to make this check pass.
+The importer reads a protected snapshot containing one or more Clerk-owned Tasks. It sends up to 100 Tasks per transaction and starts a new batch before the encoded rows exceed 2 MiB. Use Node 24 or later. The target may have provisioned Users and Private Collections. It must have no Tasks before the first import. Stop if the target already contains work, an individual Task exceeds Convex document limits, or the source belongs to another Clerk instance. Never clear a deployment to make this check pass.
 
 ## Rehearse
 
@@ -18,7 +18,7 @@ The importer handles a single family database with 1 to 500 Clerk-owned Tasks in
    node scripts/cutover.mjs import "$HOME/todo-rehearsal/tasks.db" http://127.0.0.1:3210
    ```
 
-3. Require a successful verification followed by `replay: true`. Match the owner count and each owner's Active, Completed and Archived counts to the snapshot, in first Task ID order. The console omits identities. The mutation checks every field, historical date, revision and Private destination against the source. It rejects a Private Collection with Members. It records the SQL to Convex ID mapping in `legacyTaskImports`. A retry verifies that mapping without updating Tasks. A change or deletion stops the retry. Investigate any failure before proceeding.
+3. Require a successful verification followed by `replay: true`. Match the owner count and each owner's Active, Completed and Archived counts to the snapshot, in first Task ID order. The console omits identities. The mutation checks every field, historical date, revision and Private destination against the source. It rejects a Private Collection with Members. It records the SQL to Convex ID mapping in `legacyTaskImports`. Each batch commits its mapping and Tasks together. A SHA-256 digest of the ordered source rows binds batches to one snapshot. The script also counts the target Tasks in bounded pages. If interrupted, keep both apps offline and rerun the same command with the identical snapshot. It verifies completed batches without rewriting them and resumes at the first missing batch. A partial import is never ready to publish. A change or deletion stops the retry. Investigate any failure before proceeding.
 
    The [Clerk ownership decision](../../.scratch/multi-user-clerk/issues/04-clerk-user-ownership-in-server-functions.md) leaves pre-Clerk `local-user` rows in the backup only. Other unknown owner formats abort the import. Never assign an owner by name or email.
 

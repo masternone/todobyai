@@ -18,9 +18,12 @@ export const taskFields = {
 
 export default defineSchema({
   legacyTaskImports: defineTable({
+    batchIndex: v.optional(v.number()),
+    snapshot: v.optional(v.string()),
+    lastLegacyId: v.optional(v.string()),
     issuer: v.string(),
     mapping: v.array(v.object({ legacyId: v.string(), taskId: v.id("tasks") })),
-  }),
+  }).index("by_batchIndex", ["batchIndex"]),
   deletedIdentities: defineTable({
     issuer: v.string(),
     clerkUserId: v.string(),

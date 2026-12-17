@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync, backup } from "node:sqlite";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -45,9 +46,58 @@ if (mode === "backup" && source && destination) {
   const client = new ConvexHttpClient(destination, { logger: false });
   client.setAdminAuth(key);
   try {
-    const result = await client.mutation(internal.cutover.importTasks, { issuer, rows });
-    if (result.verified !== rows.length || result.owners !== states.size) throw new Error();
-    console.log(destination, result, { backupOnly: sourceRows.length - rows.length });
+    if (!rows.length) throw new Error("No Clerk-owned Tasks.");
+    const hash = createHash("sha256");
+    const batches = [];
+    let part = [];
+    let bytes = 0;
+    for (const row of rows) {
+      const encoded = JSON.stringify(row);
+      const size = Buffer.byteLength(encoded);
+      hash.update(encoded).update("\n");
+      if (part.length && (part.length >= 100 || bytes + size > 2 * 1024 * 1024)) {
+        batches.push(part);
+        part = [];
+        bytes = 0;
+      }
+      part.push(row);
+      bytes += size;
+    }
+    batches.push(part);
+    const snapshot = hash.digest("hex");
+    let replay = true;
+    let verified = 0;
+    for (const [index, batchRows] of batches.entries()) {
+      const result = await client.mutation(internal.cutover.importTasks, {
+        issuer,
+        rows: batchRows,
+        batch: { index, snapshot, total: rows.length },
+      });
+      if (
+        result.verified !== batchRows.length ||
+        result.owners !== new Set(batchRows.map((row) => row.clerkUserId)).size
+      )
+        throw new Error();
+      verified += result.verified;
+      replay &&= result.replay;
+    }
+    let cursor = null;
+    let targetCount = 0;
+    do {
+      const page = await client.query(internal.cutover.countTasks, {
+        paginationOpts: { cursor, numItems: 256, maximumBytesRead: 4 * 1024 * 1024 },
+      });
+      targetCount += page.count;
+      cursor = page.cursor;
+    } while (cursor !== null);
+    if (targetCount !== verified || verified !== rows.length) throw new Error();
+    console.log(destination, {
+      verified,
+      owners: states.size,
+      replay,
+      batches: batches.length,
+      backupOnly: sourceRows.length - rows.length,
+    });
     console.table([...states.values()]);
   } catch {
     throw new Error(
