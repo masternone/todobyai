@@ -33,6 +33,22 @@ async function privateId(client: ReturnType<typeof setup>["alice"]) {
 }
 
 describe("Private Tasks", () => {
+  it("honors caller read limits and continues from a short page", async () => {
+    const { alice } = setup();
+    const collectionId = await privateId(alice);
+    for (const title of ["A", "B", "C"])
+      await alice.mutation(api.privateTasks.create, { collectionId, title });
+    const first = await alice.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 50, cursor: null, maximumRowsRead: 1, id: 10 },
+    });
+    expect(first.page).toHaveLength(1);
+    expect(first.isDone).toBe(false);
+    const rest = await alice.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 50, cursor: first.continueCursor, id: 10 },
+    });
+    expect([...first.page, ...rest.page].map((t) => t.title).sort()).toEqual(["A", "B", "C"]);
+  });
+
   it("paginates by Collection and keeps duplicate names and Task States distinct", async () => {
     const { alice, bob, backend } = setup();
     const alicePrivate = await privateId(alice);

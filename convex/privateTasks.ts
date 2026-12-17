@@ -281,14 +281,11 @@ export const list = query({
         orderFields,
       );
     }
-    // When sorting by a different field, bound the due-date post-filter scan.
+    // Post-filter only when the requested order uses a different index.
     if (orderBy !== "By Due Date" && filter !== "All") {
       ordered = ordered.filterWith(async (task) => matchesTaskFilter(task, filter, today));
     }
-    const result = await ordered.paginate({
-      ...paginationOpts,
-      maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? 1024, 1024),
-    });
+    const result = await ordered.paginate(paginationOpts);
 
     return {
       ...result,
