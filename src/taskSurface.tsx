@@ -257,7 +257,6 @@ export function TaskView({
           }}
           onCancel={composer.cancel}
           onChange={composer.updateDraft}
-          onClose={composer.requestClose}
           onCreated={composer.created}
         />
       ) : null}
@@ -381,7 +380,6 @@ function useTaskComposer() {
     draft,
     open,
     openNew: () => setOpen(true),
-    requestClose: () => setOpen(false),
     updateDraft: setDraft,
   };
 }
@@ -650,7 +648,6 @@ function TaskComposerDialog({
   onAdd,
   onCancel,
   onChange,
-  onClose,
   onCreated,
 }: {
   collections?: CollectionChoice[];
@@ -660,7 +657,6 @@ function TaskComposerDialog({
   onChange: (draft: TaskDraftFields) => void;
   message?: string;
   disabled?: boolean;
-  onClose: () => void;
   onCreated: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -673,7 +669,7 @@ function TaskComposerDialog({
   function requestClose() {
     if (saving) return;
     if (!hasDraftContent) {
-      onClose();
+      onCancel();
       return;
     }
 

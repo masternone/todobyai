@@ -137,6 +137,10 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(destination.locator("option:checked")).toHaveText("Private");
     await expect(destination).toHaveAttribute("required", "");
     await destination.selectOption({ label: "Groceries" });
+    await alicePage.keyboard.press("Escape");
+    await alicePage.getByRole("button", { name: "Add Task" }).click();
+    await expect(destination.locator("option:checked")).toHaveText("Private");
+    await destination.selectOption({ label: "Groceries" });
     await destination.focus();
     await alicePage.keyboard.press("Tab");
     await expect(collectionComposer.getByRole("textbox", { name: "Title" })).toBeFocused();
