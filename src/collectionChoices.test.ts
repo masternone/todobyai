@@ -6,7 +6,7 @@ describe("Collection choices", () => {
     const first: CollectionChoice = {
       id: "first",
       name: "Groceries",
-      ownerId: "alice",
+      ownerId: "alice" as CollectionChoice["ownerId"],
       ownerEmail: "alice@example.test",
       kind: "shared",
       isOwner: true,
@@ -14,7 +14,7 @@ describe("Collection choices", () => {
     const second = {
       ...first,
       id: "second",
-      ownerId: "bob",
+      ownerId: "bob" as CollectionChoice["ownerId"],
       ownerEmail: "bob@example.test",
       isOwner: false,
     };

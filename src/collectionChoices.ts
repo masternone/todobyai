@@ -1,8 +1,10 @@
+import type { Id } from "../convex/_generated/dataModel";
+
 export type CollectionChoice = {
   id: string;
   name: string;
   kind: "private" | "shared";
-  ownerId: string;
+  ownerId: Id<"users">;
   ownerEmail: string | null;
   isOwner: boolean;
 };
