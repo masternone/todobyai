@@ -57,6 +57,7 @@ type TaskRowActions = {
   disabled?: boolean;
   onEdit: (task: TaskListItem, trigger: HTMLButtonElement) => void;
   onDelete: (task: TaskListItem) => void;
+  failure?: { taskId: string; message: string };
   onMove: (taskId: string, state: TaskState, revision?: number) => Promise<void>;
   onMoveToCollection?: (task: TaskListItem, trigger: HTMLButtonElement) => void;
 };
@@ -97,7 +98,6 @@ export function TaskView({
   today,
   changesDisabled = false,
   displayControlsDisabled = changesDisabled,
-  actionNotice,
   connectionMessage,
   observedTask,
   accessRevoked,
@@ -107,7 +107,6 @@ export function TaskView({
   collections?: CollectionChoice[];
   changesDisabled?: boolean;
   displayControlsDisabled?: boolean;
-  actionNotice?: string;
   connectionMessage?: string;
   observedTask?: TaskListItem | null;
   accessRevoked?: boolean;
@@ -200,6 +199,10 @@ export function TaskView({
 
   const sections: TaskState[] =
     view === "Archive" ? ["Archived"] : showCompleted ? ["Active", "Completed"] : ["Active"];
+  const [failure, setFailure] = useState<TaskRowActions["failure"]>();
+  const showPageError =
+    failure &&
+    !sections.some((state) => lists[state]?.tasks.some(({ id }) => id === failure.taskId));
   const moveTask = collectionMove
     ? sections
         .flatMap((state) => lists[state]?.tasks ?? [])
@@ -215,9 +218,9 @@ export function TaskView({
   return (
     <>
       <TaskPageHeader title={view} headingRef={headingRef} />
-      {actionNotice ? (
+      {showPageError ? (
         <p className="my-4 text-danger" role="alert">
-          {actionNotice}
+          {failure.message}
         </p>
       ) : null}
       {connectionMessage ? (
@@ -315,7 +318,21 @@ export function TaskView({
                   setDeleteConfirmation({ id, title, revision, collectionId: collection?.id });
                   onObservedTaskChange?.({ id, collectionId: collection?.id });
                 },
-                onMove: actions.moveTask,
+                failure,
+                onMove: async (taskId, state, revision) => {
+                  setFailure(undefined);
+                  try {
+                    await actions.moveTask(taskId, state, revision);
+                  } catch (error) {
+                    const action =
+                      state === "Active"
+                        ? "restore"
+                        : state === "Completed"
+                          ? "complete"
+                          : "archive";
+                    setFailure({ taskId, message: taskActionError(error, action) });
+                  }
+                },
                 onMoveToCollection:
                   moveToCollection && collections && collections.length > 1
                     ? (task, trigger) => {
@@ -1201,23 +1218,15 @@ function TaskRow({
   actions?: TaskRowActions;
 }) {
   const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const actionError = actions?.failure?.taskId === task.id ? actions.failure.message : undefined;
   const pastDue = isPastDue(task, today);
   const dueToday = isDueToday(task, today);
   const disabled = !actions || actions.disabled || saving;
   async function move(state: TaskState) {
     if (disabled) return;
     setSaving(true);
-    setActionError(null);
     try {
       await actions!.onMove(task.id, state, task.revision);
-    } catch (error) {
-      setActionError(
-        taskActionError(
-          error,
-          state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
-        ),
-      );
     } finally {
       setSaving(false);
     }

@@ -15,7 +15,6 @@ import {
   type PrivateTaskListOptions,
   type PrivateTaskSnapshot,
 } from "./client/convexTaskClient";
-import { taskActionError } from "./taskActionError";
 import {
   ConvexReadBoundary,
   ConvexSessionClient,
@@ -107,7 +106,6 @@ function LivePrivateTasks({
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const { client, connection, connected } = useConvexTaskConnection();
-  const [commandError, setCommandError] = useState<string | undefined>();
   const [denied, setDenied] = useState(false);
   const [observed, setObserved] = useState<{ id: string; collectionId?: string } | null>(null);
   const refresh = connection.connectionCount;
@@ -194,19 +192,14 @@ function LivePrivateTasks({
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
     (!observed || observedTask !== undefined);
-  async function command<T>(
-    run: () => Promise<T>,
-    stateAction?: "restore" | "complete" | "archive",
-  ) {
+  async function command<T>(run: () => Promise<T>) {
     // Recheck at the event boundary. Never enqueue a new command while offline.
     if (!ready || !navigator.onLine || !client.connectionState().isWebSocketConnected)
       throw new Error("Tasks are disconnected.");
-    setCommandError(undefined);
     try {
       return await run();
     } catch (error) {
       if (taskAccessFailure(error) === "session") setDenied(true);
-      else if (stateAction) setCommandError(taskActionError(error, stateAction));
       throw error;
     }
   }
@@ -229,14 +222,12 @@ function LivePrivateTasks({
             );
           },
           moveTask: async (taskId, state, expectedRevision) => {
-            await command(
-              () =>
-                move({
-                  taskId: taskId as Id<"tasks">,
-                  state,
-                  expectedRevision: requireRevision(expectedRevision),
-                }),
-              state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
+            await command(() =>
+              move({
+                taskId: taskId as Id<"tasks">,
+                state,
+                expectedRevision: requireRevision(expectedRevision),
+              }),
             );
           },
           moveTaskToCollection: ({
@@ -269,7 +260,6 @@ function LivePrivateTasks({
       key={error ? "denied" : "authorized"}
       controls={controls}
       collections={error ? undefined : collections}
-      actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
       displayControlsDisabled={!connected}
       observedTask={observedTask}
