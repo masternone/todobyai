@@ -26,7 +26,7 @@ import {
   type TaskViewSort,
 } from "./taskAppState";
 
-import { taskActionError } from "./taskActionError";
+import { taskAccessFailure, taskActionError } from "./taskActionError";
 import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
 import { ConfirmationDialog } from "./confirmationDialog";
@@ -191,7 +191,15 @@ export function TaskView({
         (target?.isConnected ? target : headingRef.current)?.focus();
       });
     } catch (error) {
-      setDeleteError(taskActionError(error, "delete"));
+      const message = taskActionError(error, "delete");
+      if (taskAccessFailure(error)) {
+        closeDelete();
+        deleteReturnFocusRef.current = null;
+        setFailure({ taskId, message });
+        headingRef.current?.focus();
+      } else {
+        setDeleteError(message);
+      }
     } finally {
       setDeleting(false);
     }

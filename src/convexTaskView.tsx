@@ -1,3 +1,4 @@
+import { taskAccessFailure } from "./taskActionError";
 import { useAuth } from "@clerk/tanstack-react-start";
 import {
   useConvexAuth,
@@ -18,7 +19,6 @@ import {
 import {
   ConvexReadBoundary,
   ConvexSessionClient,
-  taskAccessFailure,
   useCollectionOwnerInfo,
   useConvexTaskConnection,
 } from "./convexSession";

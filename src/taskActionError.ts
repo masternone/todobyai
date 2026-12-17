@@ -1,6 +1,13 @@
 import { ConvexError } from "convex/values";
 import { taskCollectionMoveErrors } from "./domain/task";
 
+export function taskAccessFailure(error: unknown) {
+  const reason =
+    error instanceof ConvexError ? error.data : error instanceof Error ? error.message : "";
+  if (reason === "Sign in to access Tasks.") return "session";
+  if (reason === "Task access denied.") return "task";
+}
+
 type TaskAction = "create" | "save" | "complete" | "archive" | "restore" | "delete" | "move";
 
 const outcomes: Record<TaskAction, string> = {
