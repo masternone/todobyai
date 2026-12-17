@@ -383,6 +383,17 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(rows).toHaveText([undated, edited]);
     await alicePage.getByRole("button", { name: "Due Today", exact: true }).click();
     await expect(rows).toHaveText([edited]);
+    await alicePage.context().setOffline(true);
+    await expect(
+      alicePage.getByRole("status").filter({ hasText: /Disconnected. Showing/ }),
+    ).toBeVisible();
+    await alicePage.clock.setFixedTime(new Date(Date.now() + 86400000));
+    await alicePage.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(taskRow(alicePage, edited).getByText("Due Today")).toBeVisible();
+    await alicePage.clock.setFixedTime(new Date());
+    await alicePage.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await alicePage.context().setOffline(false);
+    await expect(alicePage.getByRole("button", { name: "Add Task" })).toBeEnabled();
     await alicePage.getByRole("button", { name: "Past Due", exact: true }).click();
     await expect(alicePage.getByText("No active tasks match this filter.")).toBeVisible();
     await alicePage.getByRole("button", { name: "All", exact: true }).click();

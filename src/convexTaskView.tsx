@@ -144,7 +144,12 @@ function LiveTasks({
   const moveToCollection = useMutation(api.privateTasks.moveToCollection);
   const remove = useMutation(api.privateTasks.remove);
   const [provisionFailed, setProvisionFailed] = useState(false);
-  const today = useLocalDay();
+  const localDay = useLocalDay();
+  const [lastConnectedDay, setLastConnectedDay] = useState(localDay);
+  useLayoutEffect(() => {
+    if (connected) setLastConnectedDay(localDay);
+  }, [connected, localDay]);
+  const today = connected ? localDay : lastConnectedDay;
   const { view, filter, sort, showCompleted, collectionFilter } = controls;
   const state = view === "Archive" ? "Archived" : "Active";
   const listFilters = {
