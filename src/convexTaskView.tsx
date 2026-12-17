@@ -262,7 +262,14 @@ function LiveTasks({
       collections={error ? undefined : collections}
       changesDisabled={!ready}
       displayControlsDisabled={!connected}
-      observedTask={observedTask}
+      observedTask={
+        observedTask && collections
+          ? {
+              ...observedTask,
+              collection: collections.find(({ id }) => id === observedTask.collectionId),
+            }
+          : observedTask
+      }
       accessRevoked={accessRevoked}
       onObservedTaskChange={setObserved}
       connectionMessage={

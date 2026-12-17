@@ -795,6 +795,15 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await moveDestination.selectOption({ label: `Family food (${aliceEmail})` });
     await confirmMove.click();
     await expect(movedEditor.getByText(/This Task changed in another session/)).toBeVisible();
+    await expect(movedEditor).toContainText(`This Task moved to Family food (${aliceEmail})`);
+    await expect(movedEditor).toContainText(
+      "All Members of this Collection will see your saved changes.",
+    );
+    await expect(movedEditor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await movedEditor.getByRole("button", { name: "Keep draft and use current version" }).click();
+    await expect(movedEditor).toContainText(
+      "All Members of this Collection will see your saved changes.",
+    );
     await expect(movedEditor.getByRole("textbox", { name: "Note" })).toHaveValue(
       "Draft before moving",
     );

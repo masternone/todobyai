@@ -232,6 +232,7 @@ export function TaskView({
         <TaskEditor
           key={editingTask.id}
           task={editingTask}
+          collections={collections}
           current={
             onObservedTaskChange
               ? observedTask
@@ -1005,6 +1006,7 @@ function TaskListSkeleton() {
 }
 
 function TaskEditor({
+  collections,
   task,
   current,
   message,
@@ -1013,6 +1015,7 @@ function TaskEditor({
   onClose,
 }: {
   task: TaskListItem;
+  collections?: CollectionChoice[];
   current?: TaskListItem | null;
   message?: string;
   disabled: boolean;
@@ -1087,6 +1090,14 @@ function TaskEditor({
           <p role="alert" className="mb-4 text-danger">
             This Task was deleted in another session. Your draft is preserved below. Copy any text
             you need before closing it.
+          </p>
+        ) : null}
+        {current?.collection && collections && current.collection.id !== task.collection?.id ? (
+          <p role="status" className="mb-4 wrap-anywhere font-semibold">
+            This Task moved to {collectionLabel(current.collection, collections)}.{" "}
+            {current.collection.kind === "shared"
+              ? "All Members of this Collection will see your saved changes."
+              : "Only you will see your saved changes."}
           </p>
         ) : null}
         {changed && current ? (
