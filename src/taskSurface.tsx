@@ -20,8 +20,18 @@ import {
 } from "./taskAppState";
 import { useAppAuth } from "./auth";
 import { taskActionError } from "./taskActionError";
+import { CollectionManagement } from "./collectionManagement";
+import {
+  collectionLabel,
+  type CollectionChoice,
+  type CollectionControls,
+} from "./collectionChoices";
+import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
 
-export type TaskListItem = Omit<Task, "ownerUserId"> & { revision?: number };
+export type TaskListItem = Omit<Task, "ownerUserId"> & {
+  revision?: number;
+  collection?: CollectionChoice;
+};
 export type TaskViewList = {
   tasks: TaskListItem[];
   isLoading: boolean;
@@ -45,21 +55,7 @@ const emptyDraft: TaskDraftFields = { title: "", note: "", dueDate: "" };
 const filters: TaskFilter[] = ["All", "Past Due", "Due Today"];
 const sorts: TaskSort[] = ["Newest", "Oldest", "Recently Modified", "By Due Date"];
 const focusRing = "focus-ring";
-const buttonShape = `${focusRing} inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-sm font-semibold transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50`;
-const inactiveButton = "border-control-rule bg-surface text-ink hover:bg-app-canvas";
-const activeButton = "border-accent bg-accent text-surface hover:bg-accent-hover";
-const iconButton = `${buttonShape} ${inactiveButton} h-11 min-h-11 w-11 p-0`;
 const taskCheckButton = `${focusRing} inline-flex h-11 min-h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50`;
-const fieldClass = `${focusRing} min-h-11 w-full rounded-md border border-control-rule bg-surface px-3 text-ink`;
-
-function cx(...classes: Array<string | false | null | undefined>): string {
-  return classes.filter(Boolean).join(" ");
-}
-
-function buttonClass(active = false): string {
-  return cx(buttonShape, active ? activeButton : inactiveButton);
-}
-
 export function TaskSurface(props: { view: TaskViewName; initialTasks: TaskViewSnapshot | null }) {
   const { userId } = useAppAuth();
   return (
@@ -94,6 +90,7 @@ export type TaskViewControls = ReturnType<typeof useTaskViewControls>;
 
 export function TaskView({
   controls,
+  collections,
   actions,
   lists,
   isLoading,
@@ -107,6 +104,7 @@ export function TaskView({
   onEditTaskChange,
 }: {
   controls: TaskViewControls;
+  collections?: CollectionControls;
   changesDisabled?: boolean;
   actionNotice?: string;
   connectionMessage?: string;
@@ -120,6 +118,7 @@ export function TaskView({
   today: string;
 }) {
   const composer = useTaskComposer();
+  const [managingCollections, setManagingCollections] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskListItem | null>(null);
   function closeEditor() {
     setEditingTask(null);
@@ -159,7 +158,18 @@ export function TaskView({
 
   return (
     <>
-      <TaskSurfaceHeader title={view} headingRef={headingRef} />
+      <TaskSurfaceHeader
+        title={view}
+        headingRef={headingRef}
+        management={
+          collections
+            ? { open: managingCollections, toggle: () => setManagingCollections((value) => !value) }
+            : undefined
+        }
+      />
+      {managingCollections && collections ? (
+        <CollectionManagement controls={collections} disabled={changesDisabled} />
+      ) : null}
       {actionNotice ? (
         <p className="my-4 text-danger" role="alert">
           {actionNotice}
@@ -189,6 +199,7 @@ export function TaskView({
       ) : null}
       {composer.open && actions ? (
         <TaskComposerDialog
+          collections={collections?.choices}
           message={connectionMessage}
           disabled={changesDisabled}
           draft={composer.draft}
@@ -410,7 +421,9 @@ function TaskReadError({
 function TaskSurfaceHeader({
   title,
   headingRef,
+  management,
 }: {
+  management?: { open: boolean; toggle: () => void };
   title: string;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
@@ -429,6 +442,17 @@ function TaskSurfaceHeader({
         </h1>
       </div>
       <nav className="flex flex-wrap items-center gap-2" aria-label="Task views">
+        {management ? (
+          <button
+            className={buttonClass(management.open)}
+            aria-expanded={management.open}
+            aria-controls="collection-management"
+            onClick={management.toggle}
+            type="button"
+          >
+            Manage Collections
+          </button>
+        ) : null}
         <Link className={buttonClass(pathname === "/task")} to="/task">
           <Inbox size={16} />
           Tasks
@@ -501,6 +525,7 @@ function AddTaskButton({ disabled, onClick }: { disabled: boolean; onClick: () =
 }
 
 function TaskComposer({
+  collections,
   disabled = false,
   draft,
   saving,
@@ -511,6 +536,7 @@ function TaskComposer({
   onCreated,
   onSavingChange,
 }: {
+  collections?: CollectionChoice[];
   draft: TaskDraftFields;
   saving: boolean;
   disabled?: boolean;
@@ -535,7 +561,16 @@ function TaskComposer({
     onSavingChange(true);
     setSaveError(null);
     try {
-      await onAdd(draft);
+      await onAdd(
+        collections
+          ? {
+              ...draft,
+              collectionId:
+                draft.collectionId ??
+                collections.find((collection) => collection.kind === "private")?.id,
+            }
+          : draft,
+      );
       onCreated?.();
     } catch (error) {
       setSaveError(taskActionError(error, "create"));
@@ -547,6 +582,30 @@ function TaskComposer({
   return (
     <form className="task-form" onSubmit={submit}>
       <fieldset className="task-form min-w-0" disabled={saving || disabled}>
+        {collections ? (
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold text-ink-muted">Collection (required)</span>
+            <select
+              className={cx(fieldClass, "task-sort-select__control")}
+              required
+              value={
+                draft.collectionId ??
+                collections.find((collection) => collection.kind === "private")?.id ??
+                ""
+              }
+              onChange={(event) => onChange({ ...draft, collectionId: event.target.value })}
+            >
+              <option value="" disabled>
+                Select a Collection
+              </option>
+              {collections.map((collection) => (
+                <option key={collection.id} value={collection.id}>
+                  {collectionLabel(collection, collections)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1.5">
             <span className="text-xs font-bold text-ink-muted">Title (required)</span>
@@ -617,6 +676,7 @@ function TaskComposer({
 }
 
 function TaskComposerDialog({
+  collections,
   message,
   disabled = false,
   draft,
@@ -626,6 +686,7 @@ function TaskComposerDialog({
   onClose,
   onCreated,
 }: {
+  collections?: CollectionChoice[];
   draft: TaskDraftFields;
   onAdd: (input: TaskDraftFields) => Promise<void>;
   onCancel: () => void;
@@ -711,6 +772,7 @@ function TaskComposerDialog({
           </p>
         ) : null}
         <TaskComposer
+          collections={collections}
           disabled={disabled}
           draft={draft}
           saving={saving}
@@ -1270,6 +1332,7 @@ function TaskRow({
           <h3 className="min-w-0 max-w-full text-balance font-semibold text-ink-strong [overflow-wrap:anywhere]">
             {task.title}
           </h3>
+          {task.collection ? <CollectionBadge collection={task.collection} /> : null}
           {pastDue ? (
             <span className="rounded-full border border-danger-rule bg-danger-soft px-2 py-0.5 text-xs font-bold text-danger">
               Past Due
@@ -1327,5 +1390,57 @@ function TaskRow({
         </button>
       </div>
     </article>
+  );
+}
+
+function CollectionBadge({ collection }: { collection: CollectionChoice }) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const [active, setActive] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (details.current) details.current.open = false;
+      setDismissed(true);
+    }
+    // Hover can reveal the Owner while keyboard focus is elsewhere.
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [active]);
+
+  function reset() {
+    setActive(false);
+    setDismissed(false);
+  }
+  return (
+    <details
+      ref={details}
+      className="collection-badge relative max-w-full text-xs"
+      data-owner-dismissed={dismissed ? "" : undefined}
+      onPointerEnter={() => setActive(true)}
+      onFocus={() => setActive(true)}
+      onPointerLeave={(event) => {
+        if (!event.currentTarget.contains(document.activeElement)) reset();
+      }}
+      onBlur={(event) => {
+        if (
+          !event.currentTarget.contains(event.relatedTarget) &&
+          !event.currentTarget.matches(":hover")
+        )
+          reset();
+      }}
+    >
+      <summary
+        className="focus-ring min-h-11 cursor-pointer list-none content-center rounded-full border border-rule px-2 font-semibold text-ink-muted"
+        onClick={() => setDismissed(false)}
+      >
+        <span className="break-words">{collection.name}</span>
+        <span className="sr-only">, show Collection Owner</span>
+      </summary>
+      <span className="collection-badge__owner absolute left-0 top-full z-10 w-max max-w-64 break-words rounded-md border border-rule bg-surface p-3 text-sm text-ink">
+        Owner: {collection.ownerEmail ?? "Email unavailable"}
+      </span>
+    </details>
   );
 }

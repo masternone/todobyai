@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/tanstack-react-start";
 import {
   ConvexReactClient,
   useConvex,
+  useAction,
   useConvexAuth,
   useConvexConnectionState,
   useMutation,
@@ -149,6 +150,25 @@ function LivePrivateTasks({
       ? { taskId: editingTaskId as Id<"tasks">, refresh }
       : "skip",
   );
+  const collections = useQuery(
+    api.collections.list,
+    isAuthenticated && !denied ? { refresh } : "skip",
+  );
+  const createCollection = useMutation(api.collections.create);
+  const renameCollection = useMutation(api.collections.rename);
+  const syncOwner = useAction(api.collections.syncOwner);
+  const [ownerInfoError, setOwnerInfoError] = useState<string>();
+  async function refreshOwnerInfo() {
+    setOwnerInfoError(undefined);
+    try {
+      await syncOwner({});
+    } catch {
+      setOwnerInfoError("Could not load the Owner's email. Try again when connected.");
+    }
+  }
+  useEffect(() => {
+    if (isAuthenticated && connected && !denied) void refreshOwnerInfo();
+  }, [isAuthenticated, connected, denied, syncOwner]);
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
   const edit = useMutation(api.privateTasks.edit);
@@ -190,6 +210,7 @@ function LivePrivateTasks({
         : undefined;
   const ready =
     connected &&
+    collections !== undefined &&
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
     (!editingTaskId || editedTask !== undefined);
@@ -213,7 +234,10 @@ function LivePrivateTasks({
     isAuthenticated && !error
       ? {
           addTask: async (input) => {
-            await command(() => create(input));
+            if (!input.collectionId) throw new Error("Select a Collection before creating a Task.");
+            await command(() =>
+              create({ ...input, collectionId: input.collectionId as Id<"collections"> }),
+            );
           },
           updateTask: async (taskId, fields, expectedRevision) => {
             await command(() =>
@@ -250,6 +274,25 @@ function LivePrivateTasks({
     <TaskView
       key={error ? "denied" : "authorized"}
       controls={controls}
+      collections={
+        !error && collections
+          ? {
+              choices: collections,
+              ownerInfoError,
+              retryOwnerInfo: () => {
+                if (ready) void refreshOwnerInfo();
+              },
+              create: async (name) => {
+                await command(() => createCollection({ name }));
+              },
+              rename: async (id, name) => {
+                await command(() =>
+                  renameCollection({ collectionId: id as Id<"collections">, name }),
+                );
+              },
+            }
+          : undefined
+      }
       actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
       editedTask={editedTask}
@@ -263,7 +306,30 @@ function LivePrivateTasks({
             ? "Refreshing current Tasks before changes are enabled…"
             : undefined
       }
-      lists={error ? {} : { [state]: tasks, Completed: completed }}
+      lists={
+        error
+          ? {}
+          : {
+              [state]: {
+                ...tasks,
+                tasks: tasks.tasks.map((task) => ({
+                  ...task,
+                  collection: collections?.find(
+                    (collection) => collection.id === (task as PrivateTask).collectionId,
+                  ),
+                })),
+              },
+              Completed: {
+                ...completed,
+                tasks: completed.tasks.map((task) => ({
+                  ...task,
+                  collection: collections?.find(
+                    (collection) => collection.id === (task as PrivateTask).collectionId,
+                  ),
+                })),
+              },
+            }
+      }
       isLoading={!error && (isLoading || tasks.isLoading)}
       error={error}
       onRetry={onRetry}

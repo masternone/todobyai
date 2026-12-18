@@ -25,15 +25,26 @@ function setup() {
   };
 }
 
+async function privateId(client: ReturnType<typeof setup>["alice"]) {
+  await client.mutation(api.privateTasks.provision, {});
+  return (await client.query(api.collections.list, {})).find(
+    (collection) => collection.kind === "private",
+  )!.id;
+}
+
 describe("Private Tasks", () => {
   it("captures an Active Task and normalizes the same fields as libSQL", async () => {
     const { alice, aliceOtherSession } = setup();
     const id = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
       title: " Buy apples  ",
       note: "  Six for the pie  ",
       dueDate: "2026-12-05",
     });
-    const optionalFields = await alice.mutation(api.privateTasks.create, { title: "Buy flour" });
+    const optionalFields = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Buy flour",
+    });
 
     const { page } = await aliceOtherSession.query(api.privateTasks.list, firstPage);
     expect(page.map((task) => task.id)).toEqual([optionalFields, id]);
@@ -50,18 +61,22 @@ describe("Private Tasks", () => {
 
   it("rejects blank or malformed input without creating any records", async () => {
     const { alice, backend } = setup();
-    await expect(alice.mutation(api.privateTasks.create, { title: "   " })).rejects.toThrow(
-      "Title is required.",
-    );
     await expect(
       alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "   ",
+      }),
+    ).rejects.toThrow("Title is required.");
+    await expect(
+      alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
         // @ts-expect-error Callers outside TypeScript still need these validators.
         title: 42,
       }),
     ).rejects.toThrow();
 
-    expect(await backend.run((ctx) => ctx.db.query("users").collect())).toEqual([]);
-    expect(await backend.run((ctx) => ctx.db.query("collections").collect())).toEqual([]);
+    expect(await backend.run((ctx) => ctx.db.query("users").collect())).toHaveLength(1);
+    expect(await backend.run((ctx) => ctx.db.query("collections").collect())).toHaveLength(1);
     expect(await backend.run((ctx) => ctx.db.query("tasks").collect())).toEqual([]);
   });
 
@@ -70,7 +85,10 @@ describe("Private Tasks", () => {
     await Promise.all([
       alice.mutation(api.privateTasks.provision, {}),
       aliceOtherSession.mutation(api.privateTasks.provision, {}),
-      alice.mutation(api.privateTasks.create, { title: "Buy apples" }),
+      alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "Buy apples",
+      }),
     ]);
     await alice.mutation(api.privateTasks.provision, {});
 
@@ -92,9 +110,18 @@ describe("Private Tasks", () => {
 
   it("paginates only the caller's Private Tasks and rejects client-supplied ownership", async () => {
     const { alice, bob, backend } = setup();
-    const aliceFirst = await alice.mutation(api.privateTasks.create, { title: "Alice first" });
-    const aliceNewest = await alice.mutation(api.privateTasks.create, { title: "Alice newest" });
-    const bobTask = await bob.mutation(api.privateTasks.create, { title: "Bob private" });
+    const aliceFirst = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Alice first",
+    });
+    const aliceNewest = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Alice newest",
+    });
+    const bobTask = await bob.mutation(api.privateTasks.create, {
+      collectionId: await privateId(bob),
+      title: "Bob private",
+    });
     const { collectionId } = (await backend.run((ctx) => ctx.db.get("tasks", aliceFirst)))!;
 
     const first = await alice.query(api.privateTasks.list, {
@@ -119,7 +146,6 @@ describe("Private Tasks", () => {
     await expect(
       bob.mutation(api.privateTasks.create, {
         title: "Forged destination",
-        // @ts-expect-error The caller cannot select another Collection.
         collectionId,
       }),
     ).rejects.toThrow();
@@ -132,11 +158,17 @@ describe("Private Tasks", () => {
 
   it("rejects all signed-out operations", async () => {
     const { alice, backend } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Private",
+    });
     await expect(backend.query(api.privateTasks.list, firstPage)).rejects.toThrow("Sign in");
     await expect(backend.mutation(api.privateTasks.provision, {})).rejects.toThrow("Sign in");
     await expect(
-      backend.mutation(api.privateTasks.create, { title: "Buy apples" }),
+      backend.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "Buy apples",
+      }),
     ).rejects.toThrow("Sign in");
     await expect(
       backend.mutation(api.privateTasks.edit, {
@@ -163,7 +195,10 @@ describe("Private Tasks", () => {
     "moves %s to %s and updates Modified Date",
     async (from, state) => {
       const { alice, backend } = setup();
-      const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+      const taskId = await alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "Private",
+      });
       const modifiedDate = "2021-03-04T00:00:00.000Z";
       await backend.run((ctx) => ctx.db.patch("tasks", taskId, { taskState: from, modifiedDate }));
       const original = await backend.run((ctx) => ctx.db.get("tasks", taskId));
@@ -184,7 +219,10 @@ describe("Private Tasks", () => {
 
   it("rejects Archived to Completed without changing the Task", async () => {
     const { alice } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Private",
+    });
     await alice.mutation(api.privateTasks.move, { expectedRevision: 0, taskId, state: "Archived" });
     const args = { ...firstPage, state: "Archived" as const };
     const before = await alice.query(api.privateTasks.list, args);
@@ -198,7 +236,10 @@ describe("Private Tasks", () => {
     "edits and deletes a Task in %s",
     async (state) => {
       const { alice, backend } = setup();
-      const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+      const taskId = await alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "Private",
+      });
       const createdDate = "2021-03-04T00:00:00.000Z";
       await backend.run((ctx) =>
         ctx.db.patch("tasks", taskId, { taskState: state, createdDate, modifiedDate: createdDate }),
@@ -234,7 +275,10 @@ describe("Private Tasks", () => {
 
   it("rejects a second session's stale edit without merging or changing newer data", async () => {
     const { alice, aliceOtherSession } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Private",
+    });
     const original = await alice.query(api.privateTasks.get, { taskId });
     await aliceOtherSession.mutation(api.privateTasks.edit, {
       taskId,
@@ -264,7 +308,10 @@ describe("Private Tasks", () => {
 
   it("accepts only one of two simultaneous commands based on the same revision", async () => {
     const { alice, aliceOtherSession } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Original",
+    });
     const results = await Promise.allSettled([
       alice.mutation(api.privateTasks.edit, {
         taskId,
@@ -292,7 +339,10 @@ describe("Private Tasks", () => {
     "rejects stale %s and deletion actions",
     async (state) => {
       const { alice, aliceOtherSession, backend } = setup();
-      const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+      const taskId = await alice.mutation(api.privateTasks.create, {
+        collectionId: await privateId(alice),
+        title: "Original",
+      });
       if (state === "Active")
         await backend.run((ctx) => ctx.db.patch("tasks", taskId, { taskState: "Archived" }));
       await aliceOtherSession.mutation(api.privateTasks.edit, {
@@ -313,7 +363,10 @@ describe("Private Tasks", () => {
 
   it("rejects edits after a remote state change or deletion", async () => {
     const { alice, aliceOtherSession } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Original",
+    });
     await aliceOtherSession.mutation(api.privateTasks.move, {
       taskId,
       expectedRevision: 0,
@@ -340,7 +393,10 @@ describe("Private Tasks", () => {
 
   it("versions legacy records independently of identical Modified Dates", async () => {
     const { alice, aliceOtherSession, backend } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Original" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Original",
+    });
     await backend.run((ctx) => ctx.db.patch("tasks", taskId, { revision: undefined }));
     const original = await alice.query(api.privateTasks.get, { taskId });
     expect(original!.revision).toBe(0);
@@ -372,7 +428,10 @@ describe("Private Tasks", () => {
 
   it("rejects commands that target another User's Task", async () => {
     const { alice, bob } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Private" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Private",
+    });
     await bob.mutation(api.privateTasks.provision, {});
     await expect(bob.query(api.privateTasks.get, { taskId })).rejects.toThrow(
       "Task access denied.",
@@ -399,7 +458,10 @@ describe("Private Tasks", () => {
 
   it("checks current access before revision conflicts and clears revoked reads", async () => {
     const { alice, bob, backend } = setup();
-    const taskId = await alice.mutation(api.privateTasks.create, { title: "Protected" });
+    const taskId = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "Protected",
+    });
     await bob.mutation(api.privateTasks.provision, {});
     await backend.run(async (ctx) => {
       const task = (await ctx.db.get("tasks", taskId))!;
@@ -426,15 +488,21 @@ describe("Private Tasks", () => {
     const { alice, backend } = setup();
     const today = "2026-12-03";
     const past = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
       title: "Past",
       dueDate: "2026-12-01",
     });
-    const undated = await alice.mutation(api.privateTasks.create, { title: "No due date" });
+    const undated = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
+      title: "No due date",
+    });
     const dueToday = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
       title: "Today",
       dueDate: today,
     });
     const newestUndated = await alice.mutation(api.privateTasks.create, {
+      collectionId: await privateId(alice),
       title: "Newer, no due date",
     });
     await backend.run((ctx) =>

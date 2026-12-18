@@ -138,6 +138,17 @@ textarea::placeholder {
   cursor: not-allowed;
 }
 
+.collection-badge summary::-webkit-details-marker {
+  display: none;
+}
+
+@supports selector(::details-content) {
+  .collection-badge:not([data-owner-dismissed]):hover::details-content,
+  .collection-badge:not([data-owner-dismissed]):focus-within::details-content {
+    content-visibility: visible;
+  }
+}
+
 @supports (appearance: base-select) {
   .task-sort-select__control--custom,
   .task-sort-select__control--custom::picker(select) {

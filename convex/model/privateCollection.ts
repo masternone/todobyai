@@ -1,15 +1,15 @@
 import type { UserIdentity } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 
-export async function requireIdentity(ctx: QueryCtx | MutationCtx) {
+export async function requireIdentity(ctx: QueryCtx | MutationCtx | ActionCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new ConvexError("Sign in to access Tasks.");
   return identity;
 }
 
-function findUser(ctx: QueryCtx, identity: UserIdentity) {
+export function findUser(ctx: QueryCtx, identity: UserIdentity) {
   return ctx.db
     .query("users")
     .withIndex("by_tokenIdentifier", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))

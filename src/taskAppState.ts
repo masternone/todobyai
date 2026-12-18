@@ -1,7 +1,12 @@
 import React from "react";
 import type { MainViewTasks, Task, TaskFilter, TaskSort, TaskState } from "./domain/task";
 
-export type TaskDraftFields = { title: string; note: string; dueDate: string };
+export type TaskDraftFields = {
+  title: string;
+  note: string;
+  dueDate: string;
+  collectionId?: string;
+};
 export type TaskViewName = "Tasks" | "Archive";
 
 export function defaultTaskSort(view: TaskViewName): TaskSort {
