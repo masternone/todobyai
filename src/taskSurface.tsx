@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  type MainViewTasks,
   isDueToday,
   isPastDue,
   type Task,
@@ -25,10 +24,8 @@ import {
   type TaskDraftFields,
   type TaskViewName,
   type TaskViewSort,
-  type TaskViewSnapshot,
-  useTaskAppState,
 } from "./taskAppState";
-import { useAppAuth } from "./auth";
+
 import { taskActionError } from "./taskActionError";
 import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
@@ -56,7 +53,7 @@ const emptyListText: Record<TaskState, string> = {
 type DeleteConfirmation = TaskListItem | null;
 type TaskRowActions = {
   disabled?: boolean;
-  onEdit: (task: TaskListItem) => void;
+  onEdit: (task: TaskListItem, trigger: HTMLButtonElement) => void;
   onDelete: (task: TaskListItem) => void;
   onMove: (taskId: string, state: TaskState, revision?: number) => Promise<void>;
   onMoveToCollection?: (task: TaskListItem, trigger: HTMLButtonElement) => void;
@@ -67,29 +64,6 @@ const filters: TaskFilter[] = ["All", "Past Due", "Due Today"];
 const sorts: TaskSort[] = ["Newest", "Oldest", "Recently Modified", "By Due Date"];
 const focusRing = "focus-ring";
 const taskCheckButton = `${focusRing} inline-flex h-11 min-h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50`;
-export function TaskSurface(props: { view: TaskViewName; initialTasks: TaskViewSnapshot | null }) {
-  const { userId } = useAppAuth();
-  return (
-    <TaskSurfaceForUser
-      key={userId}
-      view={props.view}
-      initialTasks={props.initialTasks?.ownerUserId === userId ? props.initialTasks : null}
-    />
-  );
-}
-
-function TaskSurfaceForUser({
-  view,
-  initialTasks,
-}: {
-  view: TaskViewName;
-  initialTasks: TaskViewSnapshot | null;
-}) {
-  const controls = useTaskViewControls(view);
-  const data = useLibSqlTaskView(controls, initialTasks);
-  return <TaskView controls={controls} {...data} />;
-}
-
 export function useTaskViewControls(view: TaskViewName) {
   const [filter, setFilter] = useState<TaskFilter>("All");
   const [collectionFilter, setCollectionFilter] = useState("");
@@ -145,9 +119,14 @@ export function TaskView({
 }) {
   const composer = useTaskComposer();
   const [editingTask, setEditingTask] = useState<TaskListItem | null>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
   function closeEditor() {
     setEditingTask(null);
     onEditTaskChange?.(null);
+    const trigger = editTrigger.current;
+    window.requestAnimationFrame(() => {
+      (trigger?.isConnected && !trigger.disabled ? trigger : headingRef.current)?.focus();
+    });
   }
   const { view, showCompleted, collectionFilter } = controls;
   const collectionUnavailable = Boolean(
@@ -314,7 +293,8 @@ export function TaskView({
             actions={
               actions && {
                 disabled: changesDisabled,
-                onEdit: (task) => {
+                onEdit: (task, trigger) => {
+                  editTrigger.current = trigger;
                   setEditingTask(task);
                   onEditTaskChange?.({ id: task.id, collectionId: task.collection?.id });
                 },
@@ -384,111 +364,6 @@ export function TaskView({
       />
     </>
   );
-}
-
-function useLibSqlTaskView(controls: TaskViewControls, initialTasks: TaskViewSnapshot | null) {
-  const { addTask, deleteTask, listArchivedTasks, listMainViewTasks, moveTask, today, updateTask } =
-    useTaskAppState();
-  const { view, filter } = controls;
-  const sort = controls.sort === "By Collection" ? defaultTaskSort(view) : controls.sort;
-  const [queryState, setQueryState] = useState<{
-    archivedTasks: Task[];
-    error: { message: string; afterWrite: boolean } | null;
-    isLoading: boolean;
-    hasLoaded: boolean;
-    mainView: MainViewTasks;
-  }>({
-    archivedTasks: initialTasks?.archivedTasks ?? [],
-    error: null,
-    isLoading: !initialTasks,
-    hasLoaded: Boolean(initialTasks),
-    mainView: initialTasks?.mainView ?? { activeTasks: [], completedTasks: [] },
-  });
-  const requestVersion = useRef(0);
-  const queryToday = filter === "All" ? "" : today;
-  const queryKey = `${view}:${filter}:${sort}:${queryToday}`;
-  const initialQueryKey = useRef(initialTasks ? queryKey : null);
-
-  async function loadCurrentTasks(options?: { cancelled?: () => boolean; afterWrite?: boolean }) {
-    const version = ++requestVersion.current;
-    setQueryState((current) => ({ ...current, isLoading: true }));
-    try {
-      const next =
-        view === "Tasks"
-          ? {
-              mainView: await listMainViewTasks({ filter, sort, today: queryToday }),
-              archivedTasks: [],
-            }
-          : {
-              archivedTasks: await listArchivedTasks({ sort }),
-              mainView: { activeTasks: [], completedTasks: [] },
-            };
-
-      if (version === requestVersion.current && !options?.cancelled?.()) {
-        setQueryState({
-          ...next,
-          error: null,
-          isLoading: false,
-          hasLoaded: true,
-        });
-      }
-    } catch {
-      if (version === requestVersion.current && !options?.cancelled?.()) {
-        setQueryState((current) => ({
-          ...current,
-          error: {
-            message: options?.afterWrite
-              ? "Your change was saved, but Tasks could not be refreshed. Refresh Tasks before making another change."
-              : "Could not load Tasks. Check your connection and refresh Tasks to try again.",
-            afterWrite: options?.afterWrite ?? false,
-          },
-          isLoading: false,
-        }));
-      }
-    }
-  }
-
-  useEffect(() => {
-    if (initialQueryKey.current === queryKey) return;
-    initialQueryKey.current = null;
-    let cancelled = false;
-    void loadCurrentTasks({ cancelled: () => cancelled });
-    return () => {
-      cancelled = true;
-      requestVersion.current += 1;
-    };
-  }, [filter, listArchivedTasks, listMainViewTasks, sort, queryToday, queryKey, view]);
-
-  const refreshRef = useRef(loadCurrentTasks);
-  useLayoutEffect(() => {
-    refreshRef.current = loadCurrentTasks;
-  });
-
-  async function runCommand(command: () => Promise<void>) {
-    await command();
-    await refreshRef.current({ afterWrite: true });
-  }
-
-  const { isLoading, hasLoaded } = queryState;
-  return {
-    actions: {
-      addTask: (input: TaskDraftFields) => runCommand(() => addTask(input)),
-      deleteTask: (taskId: string) => runCommand(() => deleteTask(taskId)),
-      moveTask: (taskId: string, taskState: TaskState) =>
-        runCommand(() => moveTask(taskId, taskState)),
-      updateTask: (taskId: string, input: TaskDraftFields) =>
-        runCommand(() => updateTask(taskId, input)),
-    },
-    isLoading,
-    error: queryState.error?.message,
-    onRetry: () => void loadCurrentTasks({ afterWrite: queryState.error?.afterWrite }),
-    lists: {
-      Active: { tasks: queryState.mainView.activeTasks, isLoading, hasLoaded },
-      Completed: { tasks: queryState.mainView.completedTasks, isLoading, hasLoaded },
-      Archived: { tasks: queryState.archivedTasks, isLoading, hasLoaded },
-    },
-    today,
-  };
 }
 
 function useTaskComposer() {
@@ -1135,15 +1010,20 @@ function TaskEditor({
   const titleMissing = !title.trim();
   useEffect(() => {
     const dialog = dialogRef.current;
-    const opener = document.activeElement;
     dialog?.showModal();
-    titleInputRef.current?.focus();
     return () => {
       dialog?.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      else document.querySelector<HTMLElement>("h1")?.focus();
     };
   }, []);
+  // The editor opens before its live access check resolves.
+  const needsInitialFocus = useRef(true);
+  useEffect(() => {
+    if (!disabled && needsInitialFocus.current) {
+      needsInitialFocus.current = false;
+      titleInputRef.current?.focus();
+    }
+  }, [disabled]);
+
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (disabled || saving || titleMissing || changed || !current) return;
@@ -1394,7 +1274,7 @@ function TaskRow({
           title="Edit Task"
           className={iconButton}
           disabled={disabled}
-          onClick={() => actions?.onEdit(task)}
+          onClick={(event) => actions?.onEdit(task, event.currentTarget)}
         >
           <Edit3 size={16} />
         </button>

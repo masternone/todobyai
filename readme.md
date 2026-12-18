@@ -4,7 +4,7 @@ TodoByAI helps people organize and complete Tasks. Each person signs in through 
 
 ## Run locally
 
-Use a Node.js version supported by `package.json`, such as Node 24, and install dependencies with `npm install`. Configure `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` in `.env.local` for Clerk sign-in.
+Use a Node.js version supported by `package.json`, such as Node 24, and install dependencies with `npm install`. Configure Clerk and Convex using the setup guide below. Set `VITE_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `VITE_CONVEX_URL` in `.env.local`.
 
 ```sh
 npm run dev
@@ -12,7 +12,7 @@ npm run dev
 
 ## Convex setup
 
-The app uses libSQL by default. Set `VITE_TODO_BY_AI_TASK_BACKEND=convex` to use Tasks and Archive with live updates against a configured Convex development deployment.
+Convex stores Tasks and Collections. Before releasing over an existing SQL installation, follow the [cutover runbook](docs/setup/cutover.md). Starting this version does not import old Tasks.
 
 See [Convex setup](docs/setup/convex.md) for account and project setup, the values needed by the app and Convex, development and production configuration, and integration checks. [`.env.example`](.scratch/collections/.env.example) contains placeholders; merge them into your existing `.env.local` without replacing real values.
 

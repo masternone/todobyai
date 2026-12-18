@@ -1,4 +1,4 @@
-import { createElement, type ComponentProps } from "react";
+import { type ComponentProps } from "react";
 import { cx, fieldClass } from "./taskControls";
 
 export function TaskSelect({
@@ -21,7 +21,6 @@ export function TaskSelect({
         suppressHydrationWarning
       >
         <button type="button">
-          {createElement("selectedcontent", { hidden: true })}
           <span className="task-select__value">{displayValue}</span>
         </button>
         {children}

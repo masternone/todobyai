@@ -179,7 +179,6 @@ textarea::placeholder {
     text-align: start;
   }
 
-  .task-select--custom selectedcontent,
   .task-select__value {
     overflow: hidden;
     text-overflow: ellipsis;

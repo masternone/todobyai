@@ -1,15 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
-async function openTasks(page: Page, userId: string) {
-  await page.addInitScript((identity) => {
-    localStorage.setItem("todo-by-ai-test-user", identity);
-  }, userId);
-  await page
-    .context()
-    .addCookies([{ name: "todo-by-ai-test-user", value: userId, url: "http://127.0.0.1:4173" }]);
-  await page.goto("/task");
-  await expect(page.getByRole("button", { name: "Add Task" })).toBeEnabled();
-}
+import { test } from "./accounts";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 async function createTask(page: Page, title: string, dueDate = "") {
   await page.getByRole("button", { name: "Add Task" }).click();
@@ -59,9 +49,10 @@ async function contrastRatio(
 }
 
 test("audit: edit dialog focuses the title and returns focus after cancel and save", async ({
+  accounts,
   page,
 }) => {
-  await openTasks(page, `audit-inline-focus-${Date.now()}`);
+  await accounts.openTasks(page);
   const row = await createTask(page, "Edit with the keyboard");
   const edit = row.getByRole("button", { name: "Edit Task", exact: true });
   await edit.focus();
@@ -78,10 +69,11 @@ test("audit: edit dialog focuses the title and returns focus after cancel and sa
 });
 
 test("audit: route snapshots avoid a second task request and stay private", async ({
+  accounts,
   page,
   request,
 }) => {
-  await openTasks(page, `audit-snapshot-${Date.now()}`);
+  await accounts.openTasks(page);
   const title = `Private snapshot ${Date.now()}`;
   await createTask(page, title);
   const signedOut = await request.get("/task");
@@ -97,8 +89,8 @@ test("audit: route snapshots avoid a second task request and stay private", asyn
   expect(taskReads).toEqual([]);
 });
 
-test("audit: removing a focused row chooses a surviving control", async ({ page }) => {
-  await openTasks(page, `audit-row-removal-${Date.now()}`);
+test("audit: removing a focused row chooses a surviving control", async ({ accounts, page }) => {
+  await accounts.openTasks(page);
   const remaining = await createTask(page, "Keep this task");
   const completing = await createTask(page, "Complete this task");
   const complete = completing.getByRole("button", { name: "Complete Task", exact: true });
@@ -110,33 +102,14 @@ test("audit: removing a focused row chooses a surviving control", async ({ page 
   await expect(page.getByRole("heading", { name: "Tasks", level: 1, exact: true })).toBeFocused();
 });
 
-test("audit: refresh keeps rows and focus mounted", async ({ page }) => {
-  await openTasks(page, `audit-refresh-${Date.now()}`);
-  const row = await createTask(page, "Keep this row visible");
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/_serverFn/**", async (route) => {
-    if (route.request().method() === "GET") await held;
-    await route.continue();
-  });
-  await page.getByRole("button", { name: "Past Due", exact: true }).click();
-  await expect(row).toBeVisible();
-  await expect(page.getByLabel("Loading Tasks")).toBeHidden();
-  await expect(page.locator('section[aria-busy="true"]')).toHaveCount(1);
-  release();
-  await expect(row).toBeHidden();
-  await page.unrouteAll({ behavior: "wait" });
-});
-
 test.describe("local midnight", () => {
   test.use({ timezoneId: "America/Detroit" });
-  test("audit: due-today badges and filters follow local midnight", async ({ page }) => {
+  test("audit: due-today badges and filters follow local midnight", async ({ accounts, page }) => {
+    await accounts.openTasks(page);
     const beforeMidnight = new Date("2026-11-25T04:59:59Z");
-    await page.clock.install({ time: beforeMidnight });
+    await page.clock.install({ time: new Date(beforeMidnight.getTime() - 1000) });
     await page.clock.pauseAt(beforeMidnight);
-    await openTasks(page, `audit-midnight-${Date.now()}`);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const today = await createTask(page, "Due before midnight", "2026-11-24");
     const tomorrow = await createTask(page, "Due after midnight", "2026-11-25");
     await expect(today.getByText("Due Today", { exact: true })).toBeVisible();
@@ -150,9 +123,10 @@ test.describe("local midnight", () => {
 });
 
 test("audit: filters expose their selected state to assistive technology", async ({
+  accounts,
   page,
-}, testInfo) => {
-  await openTasks(page, `audit-filters-${testInfo.workerIndex}-${Date.now()}`);
+}) => {
+  await accounts.openTasks(page);
   const filters = page.getByRole("group", { name: "Task Filter" });
   await expect(filters.getByRole("button", { name: "All", exact: true })).toHaveAttribute(
     "aria-pressed",
@@ -169,9 +143,10 @@ test("audit: filters expose their selected state to assistive technology", async
 });
 
 test("audit: composer restores focus after cancel, Escape, close, discard, and create", async ({
+  accounts,
   page,
-}, testInfo) => {
-  await openTasks(page, `audit-focus-${testInfo.workerIndex}-${Date.now()}`);
+}) => {
+  await accounts.openTasks(page);
   const opener = page.getByRole("button", { name: "Add Task" });
   const dialog = page.getByRole("dialog", { name: "Add Task" });
   for (const action of ["Cancel", "Escape", "Close Dialog"]) {
@@ -200,9 +175,10 @@ test("audit: composer restores focus after cancel, Escape, close, discard, and c
 });
 
 test("audit: long titles reflow in active, completed, archived, and delete views", async ({
+  accounts,
   page,
-}, testInfo) => {
-  await openTasks(page, `audit-reflow-${testInfo.workerIndex}-${Date.now()}`);
+}) => {
+  await accounts.openTasks(page);
   const title = "T".repeat(120);
   const row = await createTask(page, title);
   async function expectReflow() {
@@ -235,9 +211,10 @@ test("audit: long titles reflow in active, completed, archived, and delete views
 });
 
 test("audit: overdue rows use the danger background without recoloring ordinary rows", async ({
+  accounts,
   page,
-}, testInfo) => {
-  await openTasks(page, `audit-overdue-${testInfo.workerIndex}-${Date.now()}`);
+}) => {
+  await accounts.openTasks(page);
   const overdue = await createTask(page, "Overdue task", "2000-01-01");
   const ordinary = await createTask(page, "Ordinary task");
   await expect(overdue.getByText("Past Due", { exact: true })).toBeVisible();
@@ -256,13 +233,14 @@ test("audit: overdue rows use the danger background without recoloring ordinary 
 });
 
 test("audit: action text and essential control boundaries have sufficient contrast", async ({
+  accounts,
   page,
-}, testInfo) => {
+}) => {
   await page.goto("/");
   expect(
     await contrastRatio(page.getByRole("button", { name: "Sign in", exact: true }), "color"),
   ).toBeGreaterThanOrEqual(4.5);
-  await openTasks(page, `audit-contrast-${testInfo.workerIndex}-${Date.now()}`);
+  await accounts.openTasks(page);
   expect(
     await contrastRatio(page.getByRole("button", { name: "Add Task" }), "color"),
   ).toBeGreaterThanOrEqual(4.5);
@@ -303,20 +281,4 @@ test("audit: public page declares a description and a working favicon", async ({
   expect(declaredIcon.ok()).toBeTruthy();
   expect(declaredIcon.headers()["content-type"]).toContain("image/svg+xml");
   expect((await request.get("/favicon.ico")).ok()).toBeTruthy();
-});
-
-test("audit: test authentication does not download the Clerk browser implementation", async ({
-  page,
-}) => {
-  const clerkScripts: string[] = [];
-  page.on("request", (request) => {
-    if (request.resourceType() === "script" && /clerk/i.test(request.url())) {
-      clerkScripts.push(request.url());
-    }
-  });
-  await page.goto("/");
-  await openTasks(page, `audit-bundle-${Date.now()}`);
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "Add Task" })).toBeEnabled();
-  expect(clerkScripts).toEqual([]);
 });
