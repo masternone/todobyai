@@ -123,6 +123,7 @@ export function TaskView({
   actionNotice,
   connectionMessage,
   editedTask,
+  editorRevoked,
   onEditTaskChange,
 }: {
   controls: TaskViewControls;
@@ -132,7 +133,8 @@ export function TaskView({
   actionNotice?: string;
   connectionMessage?: string;
   editedTask?: TaskListItem | null;
-  onEditTaskChange?: (id: string | null) => void;
+  editorRevoked?: boolean;
+  onEditTaskChange?: (editing: { id: string; collectionId?: string } | null) => void;
   actions?: TaskActions;
   lists: Partial<Record<TaskState, TaskViewList>>;
   isLoading: boolean;
@@ -163,6 +165,20 @@ export function TaskView({
   } | null>(null);
   const moveToCollection = actions?.moveTaskToCollection;
   const toast = useToast();
+
+  useLayoutEffect(() => {
+    if (editorRevoked && editingTask) closeEditor();
+    if (!collections) return;
+    const lost = (collectionId?: string) =>
+      collectionId && !collections.some(({ id }) => id === collectionId);
+    if (lost(composer.draft.collectionId)) composer.cancel();
+    if (lost(collectionMove?.sourceCollectionId)) setCollectionMove(null);
+    if (lost(deleteConfirmation?.collection?.id)) {
+      setDeleteConfirmation(null);
+      setDeleteError(null);
+      deleteReturnFocusRef.current = null;
+    }
+  });
 
   function closeCollectionMove() {
     const trigger = collectionMove?.trigger;
@@ -299,7 +315,7 @@ export function TaskView({
                 disabled: changesDisabled,
                 onEdit: (task) => {
                   setEditingTask(task);
-                  onEditTaskChange?.(task.id);
+                  onEditTaskChange?.({ id: task.id, collectionId: task.collection?.id });
                 },
                 onDelete: (task) => {
                   const row = document.activeElement?.closest("article");

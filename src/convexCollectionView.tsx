@@ -49,6 +49,11 @@ function LiveCollectionManagement({ retry }: { retry: () => void }) {
   const create = useMutation(api.collections.create);
   const rename = useMutation(api.collections.rename);
   const addMember = useAction(api.collectionSharing.addMember);
+  const removeMember = useMutation(api.collectionSharing.removeMember);
+  const transfer = useMutation(api.collectionSharing.transfer);
+  const leave = useMutation(api.collectionSharing.leave);
+  const deleteCollection = useMutation(api.collectionSharing.deleteCollection);
+  const previewDeletion = useAction(api.collectionSharing.previewDeletion);
   const { ownerInfoError, refreshOwnerInfo } = useCollectionOwnerInfo(isAuthenticated && connected);
   const [provisionFailed, setProvisionFailed] = useState(false);
   const hasPrivate = choices?.some((collection) => collection.kind === "private");
@@ -104,6 +109,33 @@ function LiveCollectionManagement({ retry }: { retry: () => void }) {
             },
             addMember: (id, email) =>
               command(() => addMember({ collectionId: id as Id<"collections">, email })),
+            removeMember: (id, memberId) =>
+              command(() =>
+                removeMember({
+                  collectionId: id as Id<"collections">,
+                  memberId: memberId as Id<"collectionMembers">,
+                }),
+              ),
+            transfer: (id, memberId) =>
+              command(() =>
+                transfer({
+                  collectionId: id as Id<"collections">,
+                  memberId: memberId as Id<"collectionMembers">,
+                }),
+              ),
+            leave: (id) => command(() => leave({ collectionId: id as Id<"collections"> })),
+            deleteCollection: async (id) => {
+              const collectionId = id as Id<"collections">;
+              const confirmed = await command(() => previewDeletion({ collectionId }));
+              const { name, taskCount } = confirmed;
+              if (
+                window.confirm(
+                  `Permanently delete "${name}" and all its Tasks (${taskCount}) for everyone? This cannot be undone.`,
+                )
+              ) {
+                await command(() => deleteCollection({ collectionId, confirmed }));
+              }
+            },
           }}
         />
       ) : (

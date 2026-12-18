@@ -1,6 +1,12 @@
 import { useAuth } from "@clerk/tanstack-react-start";
-import { useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useConvexAuth,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+  useQuery_experimental as useQueryResult,
+} from "convex/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import {
@@ -13,7 +19,7 @@ import { taskActionError } from "./taskActionError";
 import {
   ConvexReadBoundary,
   ConvexSessionClient,
-  isTaskAccessError,
+  taskAccessFailure,
   useCollectionOwnerInfo,
   useConvexTaskConnection,
 } from "./convexSession";
@@ -103,18 +109,34 @@ function LivePrivateTasks({
   const { client, connection, connected } = useConvexTaskConnection();
   const [commandError, setCommandError] = useState<string | undefined>();
   const [denied, setDenied] = useState(false);
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; collectionId?: string } | null>(null);
   const refresh = connection.connectionCount;
-  const editedTask = useQuery(
-    api.privateTasks.get,
-    isAuthenticated && !denied && editingTaskId
-      ? { taskId: editingTaskId as Id<"tasks">, refresh }
-      : "skip",
-  );
   const collections = useQuery(
     api.collections.list,
     isAuthenticated && !denied ? { refresh } : "skip",
   );
+  const editor = useQueryResult({
+    query: api.privateTasks.get,
+    args:
+      isAuthenticated && !denied && editing
+        ? { taskId: editing.id as Id<"tasks">, refresh }
+        : "skip",
+  });
+  if (editor.status === "error" && taskAccessFailure(editor.error) !== "task") throw editor.error;
+  const editedTask = editor.status === "success" ? editor.data : undefined;
+  const editorRevoked =
+    editor.status === "error" ||
+    Boolean(
+      editing &&
+      editedTask === null &&
+      collections &&
+      !collections.some(({ id }) => id === editing.collectionId),
+    );
+  useLayoutEffect(() => {
+    if (editing && editedTask && editing.collectionId !== editedTask.collectionId) {
+      setEditing({ id: editing.id, collectionId: editedTask.collectionId });
+    }
+  }, [editing, editedTask]);
   useCollectionOwnerInfo(isAuthenticated && connected && !denied);
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
@@ -133,12 +155,16 @@ function LivePrivateTasks({
     collectionId: collectionFilter ? (collectionFilter as Id<"collections">) : undefined,
   };
   const matchesSnapshot = !collectionFilter && filter === "All" && sort === defaultTaskSort(view);
+  const subscribe =
+    isAuthenticated &&
+    !denied &&
+    (!collectionFilter || collections?.some(({ id }) => id === collectionFilter));
   const tasks = usePrivateTaskList(
-    isAuthenticated && !denied ? { state, sort, ...listFilters } : "skip",
+    subscribe ? { state, sort, ...listFilters } : "skip",
     matchesSnapshot ? initialTasks : undefined,
   );
   const completed = usePrivateTaskList(
-    isAuthenticated && !denied && view === "Tasks" && showCompleted
+    subscribe && view === "Tasks" && showCompleted
       ? { state: "Completed", sort: sort === "By Collection" ? sort : undefined, ...listFilters }
       : "skip",
   );
@@ -166,7 +192,7 @@ function LivePrivateTasks({
     collections !== undefined &&
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
-    (!editingTaskId || editedTask !== undefined);
+    (!editing || editedTask !== undefined);
   async function command<T>(
     run: () => Promise<T>,
     stateAction?: "restore" | "complete" | "archive",
@@ -178,7 +204,7 @@ function LivePrivateTasks({
     try {
       return await run();
     } catch (error) {
-      if (isTaskAccessError(error)) setDenied(true);
+      if (taskAccessFailure(error) === "session") setDenied(true);
       else if (stateAction) setCommandError(taskActionError(error, stateAction));
       throw error;
     }
@@ -246,7 +272,8 @@ function LivePrivateTasks({
       changesDisabled={!ready}
       displayControlsDisabled={!connected}
       editedTask={editedTask}
-      onEditTaskChange={setEditingTaskId}
+      editorRevoked={editorRevoked}
+      onEditTaskChange={setEditing}
       connectionMessage={
         !connected
           ? connection.inflightMutations > 0
@@ -323,8 +350,10 @@ function usePrivateTaskList(
 
   const results = [...pages.results, ...undated.results];
   useEffect(() => {
-    if (!loadingFirst && options !== "skip") cache.current = { key: queryKey, tasks: results };
+    if (options === "skip") cache.current = null;
+    else if (!loadingFirst) cache.current = { key: queryKey, tasks: results };
   });
+  if (options === "skip" && !initialTasks) return { tasks: [], hasLoaded: true, isLoading: false };
   const retained =
     loadingFirst && cache.current?.key === queryKey ? cache.current.tasks : undefined;
   return {

@@ -61,7 +61,12 @@ export const create = mutation({
     const owned = await ownedCollections(ctx, user._id);
     if (owned.length >= 100)
       throw new ConvexError("You can own up to 100 Collections, including Private.");
-    return ctx.db.insert("collections", { name, kind: "shared", ownerUserId: user._id });
+    return ctx.db.insert("collections", {
+      name,
+      kind: "shared",
+      ownerUserId: user._id,
+      taskCount: 0,
+    });
   },
 });
 

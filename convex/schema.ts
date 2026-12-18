@@ -26,6 +26,8 @@ export default defineSchema({
     kind: v.union(v.literal("private"), v.literal("shared")),
     name: v.string(),
     ownerUserId: v.id("users"),
+    contentRevision: v.optional(v.number()),
+    taskCount: v.optional(v.number()),
   })
     .index("by_ownerUserId_and_kind", ["ownerUserId", "kind"])
     .index("by_ownerUserId_and_name", ["ownerUserId", "name"]),
@@ -33,7 +35,7 @@ export default defineSchema({
     collectionId: v.id("collections"),
     issuer: v.string(),
     clerkUserId: v.string(),
-    email: v.string(),
+    email: v.optional(v.string()),
   })
     .index("by_collectionId_and_issuer_and_clerkUserId", ["collectionId", "issuer", "clerkUserId"])
     .index("by_issuer_and_clerkUserId", ["issuer", "clerkUserId"]),

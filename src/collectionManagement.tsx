@@ -78,11 +78,10 @@ export function CollectionManagement({
       <ul aria-label="Collections" className="grid gap-2">
         {controls.choices.map((collection) => (
           <CollectionEntry
-            key={collection.id}
+            key={`${collection.id}:${collection.isOwner}`}
             collection={collection}
             disabled={disabled}
-            rename={controls.rename}
-            addMember={controls.addMember}
+            controls={controls}
             notify={toast.notify}
           />
         ))}
@@ -95,14 +94,12 @@ export function CollectionManagement({
 function CollectionEntry({
   collection,
   disabled,
-  rename,
-  addMember,
+  controls,
   notify,
 }: {
   collection: CollectionChoice;
   disabled: boolean;
-  rename: CollectionControls["rename"];
-  addMember: CollectionControls["addMember"];
+  controls: CollectionControls;
   notify: (notice: ToastNotice) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -178,7 +175,7 @@ function CollectionEntry({
             setPending(true);
             setError(undefined);
             try {
-              await rename(collection.id, name);
+              await controls.rename(collection.id, name);
               notify({ kind: "success", message: `Renamed to "${name.trim()}".` });
               closeRename();
             } catch (error) {
@@ -223,7 +220,7 @@ function CollectionEntry({
         <CollectionMembersDialog
           collection={collection}
           disabled={disabled}
-          addMember={addMember}
+          controls={controls}
           onClose={() => {
             setMembersOpen(false);
             requestAnimationFrame(() => membersButton.current?.focus());
@@ -237,18 +234,35 @@ function CollectionEntry({
 function CollectionMembersDialog({
   collection,
   disabled,
-  addMember,
+  controls,
   onClose,
 }: {
   collection: CollectionChoice;
   disabled: boolean;
-  addMember: CollectionControls["addMember"];
+  controls: CollectionControls;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = useId();
   const toast = useToast();
+  const [pending, setPending] = useState(false);
+  const [changeError, setChangeError] = useState<string>();
+  function confirmChange(message: string, run: () => Promise<unknown>) {
+    if (window.confirm(message)) void change(run);
+  }
+  async function change(run: () => Promise<unknown>) {
+    if (disabled || pending) return;
+    setChangeError(undefined);
+    setPending(true);
+    try {
+      await run();
+    } catch (error) {
+      setChangeError(collectionError(error));
+    } finally {
+      setPending(false);
+    }
+  }
   const members = usePaginatedQuery(
     api.collectionSharing.listMembers,
     { collectionId: collection.id as Id<"collections"> },
@@ -297,16 +311,56 @@ function CollectionMembersDialog({
         <p className="wrap-anywhere text-sm text-ink-muted">
           Owner: {collection.ownerEmail ?? "Email unavailable"}
         </p>
+        {changeError ? (
+          <p className="text-danger" role="alert">
+            {changeError}
+          </p>
+        ) : null}
         {members.results.length ? (
           <ul
             className="divide-y divide-rule-soft rounded-md border border-rule"
             aria-label="Additional Members"
           >
-            {members.results.map((member) => (
-              <li key={member.id} className="wrap-anywhere px-3 py-2 text-sm">
-                {member.email}
-              </li>
-            ))}
+            {members.results.map((member) => {
+              const label = member.email ?? "Email unavailable";
+              return (
+                <li key={member.id} className="wrap-anywhere px-3 py-2 text-sm">
+                  <span>{label}</span>
+                  {collection.isOwner ? (
+                    <fieldset
+                      className="mt-2 flex min-w-0 flex-wrap gap-2"
+                      disabled={disabled || pending}
+                      aria-label={`Manage ${label}`}
+                    >
+                      <button
+                        type="button"
+                        className={buttonClass()}
+                        onClick={() =>
+                          confirmChange(
+                            `Remove ${label} from "${collection.name}"? All Tasks will stay in the Collection.`,
+                            () => controls.removeMember(collection.id, member.id),
+                          )
+                        }
+                      >
+                        Remove Member
+                      </button>
+                      <button
+                        type="button"
+                        className={buttonClass()}
+                        onClick={() =>
+                          confirmChange(
+                            `Transfer ownership of "${collection.name}" to ${label}? You will stay as a Member.`,
+                            () => controls.transfer(collection.id, member.id),
+                          )
+                        }
+                      >
+                        Transfer ownership
+                      </button>
+                    </fieldset>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-sm text-ink-muted" role="status">
@@ -327,11 +381,44 @@ function CollectionMembersDialog({
         ) : null}
         {collection.isOwner ? (
           <AddMemberForm
-            disabled={disabled}
-            addMember={(email) => addMember(collection.id, email)}
+            disabled={disabled || pending}
+            addMember={(email) => controls.addMember(collection.id, email)}
             notify={toast.notify}
           />
         ) : null}
+        <div className="grid justify-items-start gap-2 border-t border-rule pt-4">
+          {collection.isOwner ? (
+            <>
+              {members.results.length > 0 ? (
+                <p className="text-sm text-ink-muted">
+                  To leave, transfer ownership to another Member first.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className={buttonClass()}
+                disabled={disabled || pending}
+                onClick={() => void change(() => controls.deleteCollection(collection.id))}
+              >
+                Delete Collection
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={buttonClass()}
+              disabled={disabled || pending}
+              onClick={() =>
+                confirmChange(
+                  `Leave "${collection.name}"? You will lose access. All Tasks will stay in the Collection.`,
+                  () => controls.leave(collection.id),
+                )
+              }
+            >
+              Leave Collection
+            </button>
+          )}
+        </div>
       </div>
       <Toast notice={toast.notice} dismiss={toast.dismiss} />
     </dialog>

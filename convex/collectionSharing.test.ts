@@ -237,11 +237,197 @@ describe("Collection sharing", () => {
       issuer,
       clerkUserId: "bob",
     });
-    await backend.run((ctx) => ctx.db.delete("collectionMembers", member.id));
+    await alice.mutation(api.collectionSharing.removeMember, { collectionId, memberId: member.id });
+    await expect(
+      bob.mutation(api.privateTasks.edit, {
+        taskId: aliceTask,
+        expectedRevision: 0,
+        fields: { title: "Late edit" },
+      }),
+    ).rejects.toThrow("access denied");
     await expect(bob.query(api.privateTasks.get, { taskId: aliceTask })).rejects.toThrow(
       "access denied",
     );
     expect((await bob.query(api.privateTasks.list, pagination)).page).toEqual([]);
+  });
+
+  it("transfers only to a current Member and preserves Tasks when the old Owner leaves", async () => {
+    const { alice, bob, collectionId, addBob } = await setup();
+    mockLookup();
+    await addBob();
+    const {
+      page: [member],
+    } = await alice.query(api.collectionSharing.listMembers, { collectionId, ...pagination });
+    const target = { collectionId, memberId: member.id };
+    const taskId = await alice.mutation(api.privateTasks.create, { collectionId, title: "Milk" });
+    await expect(alice.mutation(api.collectionSharing.leave, { collectionId })).rejects.toThrow(
+      "Transfer ownership",
+    );
+    await expect(bob.mutation(api.collectionSharing.removeMember, target)).rejects.toThrow(
+      "Only the Owner",
+    );
+    await expect(bob.mutation(api.collectionSharing.transfer, target)).rejects.toThrow(
+      "Only the Owner",
+    );
+    const duplicate = await bob.mutation(api.collections.create, { name: "Groceries" });
+    await expect(alice.mutation(api.collectionSharing.transfer, target)).rejects.toThrow(
+      "Rename one",
+    );
+    await bob.mutation(api.collections.rename, { collectionId: duplicate, name: "Mine" });
+    await alice.mutation(api.collectionSharing.transfer, target);
+    const formerOwner = await bob.query(api.collectionSharing.listMembers, {
+      collectionId,
+      ...pagination,
+    });
+    expect(formerOwner.page).toEqual([{ id: expect.any(String), email: null }]);
+    for (const [session, isOwner] of [
+      [alice, false],
+      [bob, true],
+    ] as const) {
+      const choices = await session.query(api.collections.list, {});
+      expect(choices.find((choice) => choice.id === collectionId)?.isOwner).toBe(isOwner);
+    }
+    await expect(alice.mutation(api.collectionSharing.removeMember, target)).rejects.toThrow(
+      "Only the Owner",
+    );
+    await expect(bob.mutation(api.collectionSharing.transfer, target)).rejects.toThrow("no longer");
+    await alice.mutation(api.privateTasks.edit, {
+      taskId,
+      expectedRevision: 0,
+      fields: { title: "Oats" },
+    });
+    await alice.mutation(api.collectionSharing.leave, { collectionId });
+    await expect(alice.query(api.privateTasks.get, { taskId })).rejects.toThrow("access denied");
+    expect(await bob.query(api.privateTasks.get, { taskId })).toMatchObject({ title: "Oats" });
+  });
+
+  it("requires a current Owner confirmation even when edits leave the count unchanged", async () => {
+    const { alice, bob, collectionId, addBob, backend } = await setup();
+    mockLookup();
+    await addBob();
+    const taskId = await bob.mutation(api.privateTasks.create, { collectionId, title: "Milk" });
+    const preview = () => alice.action(api.collectionSharing.previewDeletion, { collectionId });
+    const confirmed = await preview();
+    expect(confirmed).toMatchObject({ name: "Groceries", taskCount: 1 });
+    await expect(
+      bob.action(api.collectionSharing.previewDeletion, { collectionId }),
+    ).rejects.toThrow("Only the Owner");
+    await expect(
+      bob.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed }),
+    ).rejects.toThrow("Only the Owner");
+    await bob.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state: "Archived" });
+    await expect(
+      alice.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed }),
+    ).rejects.toThrow("changed");
+    const updated = await preview();
+    expect(updated.taskCount).toBe(1);
+    await alice.mutation(api.collectionSharing.deleteCollection, {
+      collectionId,
+      confirmed: updated,
+    });
+    expect(await bob.query(api.collections.list, {})).toEqual([]);
+    expect(await backend.run((ctx) => ctx.db.get("tasks", taskId))).toBeNull();
+    expect(await backend.run((ctx) => ctx.db.query("collectionMembers").first())).toBeNull();
+    await expect(
+      alice.mutation(api.privateTasks.create, { collectionId, title: "Too late" }),
+    ).rejects.toThrow("access denied");
+  });
+
+  it("counts moved Tasks on both sides and invalidates confirmation when membership changes", async () => {
+    const { alice, collectionId, addBob } = await setup();
+    const destinationCollectionId = await alice.mutation(api.collections.create, {
+      name: "Shopping",
+    });
+    const taskId = await alice.mutation(api.privateTasks.create, { collectionId, title: "Milk" });
+    await alice.mutation(api.privateTasks.moveToCollection, {
+      taskId,
+      sourceCollectionId: collectionId,
+      destinationCollectionId,
+      expectedRevision: 0,
+    });
+    const confirmed = await alice.action(api.collectionSharing.previewDeletion, { collectionId });
+    expect(confirmed.taskCount).toBe(0);
+    const destination = await alice.action(api.collectionSharing.previewDeletion, {
+      collectionId: destinationCollectionId,
+    });
+    expect(destination.taskCount).toBe(1);
+    mockLookup();
+    await addBob();
+    await expect(
+      alice.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed }),
+    ).rejects.toThrow("changed");
+  });
+
+  it("counts legacy Tasks across pages and revokes access before cleanup finishes", async () => {
+    const { backend, alice, bob, collectionId, addBob } = await setup();
+    mockLookup();
+    await addBob();
+    await backend.run(async (ctx) => {
+      await ctx.db.patch("collections", collectionId, { taskCount: undefined });
+      for (let i = 0; i < 260; i++) {
+        await ctx.db.insert("tasks", {
+          collectionId,
+          title: `Task ${i}`,
+          taskState: "Active",
+          note: null,
+          dueDate: null,
+          createdDate: "2026-12-01",
+          modifiedDate: "2026-12-01",
+        });
+      }
+    });
+    const confirmed = await alice.action(api.collectionSharing.previewDeletion, { collectionId });
+    expect(confirmed.taskCount).toBe(260);
+    vi.useFakeTimers();
+    try {
+      await alice.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed });
+      const remaining = await backend.run((ctx) => ctx.db.query("tasks").first());
+      expect(remaining).toBeTruthy();
+      await expect(bob.query(api.privateTasks.get, { taskId: remaining!._id })).rejects.toThrow(
+        "access denied",
+      );
+      expect(await bob.query(api.collections.list, {})).toEqual([]);
+      await backend.finishAllScheduledFunctions(() => vi.runAllTimers());
+      expect(await backend.run((ctx) => ctx.db.query("tasks").first())).toBeNull();
+      expect(await backend.run((ctx) => ctx.db.query("collectionMembers").first())).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets a sole Owner delete a shared Collection but protects Private", async () => {
+    const { alice, collectionId, addBob } = await setup();
+    mockLookup();
+    await addBob();
+    const {
+      page: [member],
+    } = await alice.query(api.collectionSharing.listMembers, { collectionId, ...pagination });
+    const privateId = (await alice.query(api.collections.list, {})).find(
+      (choice) => choice.kind === "private",
+    )!.id;
+    const target = { collectionId: privateId, memberId: member.id };
+    await expect(alice.mutation(api.collectionSharing.removeMember, target)).rejects.toThrow(
+      "Private",
+    );
+    await expect(alice.mutation(api.collectionSharing.transfer, target)).rejects.toThrow("Private");
+    await expect(
+      alice.mutation(api.collectionSharing.leave, { collectionId: privateId }),
+    ).rejects.toThrow("Private");
+    await expect(
+      alice.action(api.collectionSharing.previewDeletion, { collectionId: privateId }),
+    ).rejects.toThrow("Private");
+    await alice.mutation(api.collectionSharing.removeMember, { collectionId, memberId: member.id });
+    const confirmed = await alice.action(api.collectionSharing.previewDeletion, { collectionId });
+    await expect(
+      alice.mutation(api.collectionSharing.deleteCollection, {
+        collectionId: privateId,
+        confirmed,
+      }),
+    ).rejects.toThrow("Private");
+    await alice.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed });
+    expect((await alice.query(api.collections.list, {})).map((choice) => choice.id)).toEqual([
+      privateId,
+    ]);
   });
 
   it("keeps same-named Collections and their Owner emails distinct", async () => {

@@ -555,7 +555,7 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     const memberAdded = membersDialog.getByRole("status").filter({ hasText: "Member added." });
     await expect(memberAdded).toBeInViewport();
     await expect(membersDialog.locator("form").getByText("Member added.")).toHaveCount(0);
-    await expect(membersDialog.getByRole("list", { name: "Additional Members" })).toHaveText(
+    await expect(membersDialog.getByRole("list", { name: "Additional Members" })).toContainText(
       bobEmail,
     );
     await emailInput.fill(bobEmail);
@@ -818,6 +818,74 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Delete Task" }).click();
     await deleteDialog(bobPage).getByRole("button", { name: "Delete Task" }).click();
     await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
+
+    await bobPage.getByRole("link", { name: "Tasks", exact: true }).click();
+    await expect(bobPage.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
+    const secondBobSession = alicePage;
+    await taskRow(secondBobSession, "Private shopping note")
+      .getByRole("button", { name: "Edit Task" })
+      .click();
+    const movedEditor = secondBobSession.getByRole("dialog", { name: "Edit Task" });
+    await movedEditor.getByRole("textbox", { name: "Note" }).fill("Draft before moving");
+    await taskRow(bobPage, "Private shopping note")
+      .getByRole("button", { name: "Move to Collection" })
+      .click();
+    await moveDestination.selectOption({ label: `Family food (${aliceEmail})` });
+    await confirmMove.click();
+    await expect(movedEditor.getByText(/This Task changed in another session/)).toBeVisible();
+    await expect(movedEditor.getByRole("textbox", { name: "Note" })).toHaveValue(
+      "Draft before moving",
+    );
+    await collectionFilter.selectOption(ownerCollectionId);
+    await expect(collectionFilter).toHaveValue(ownerCollectionId);
+    await taskRow(bobPage, "Buy pears together").getByRole("button", { name: "Edit Task" }).click();
+    await sharedEditor.getByRole("textbox", { name: "Note" }).fill("Unsaved shopping draft");
+    await otherSession.getByRole("link", { name: "Manage Collections" }).click();
+    await openMembers.click();
+    otherSession.once("dialog", (dialog) => dialog.accept());
+    await membersDialog.getByRole("button", { name: "Remove Member" }).click();
+    await expect(sharedEditor).toHaveCount(0);
+    await expect(movedEditor).toHaveCount(0);
+    await secondBobSession.getByLabel("Show completed").check();
+    await expect(taskRow(secondBobSession, moveTitle)).toBeVisible();
+    expect(
+      await bobPage.evaluate(() =>
+        Array.from(document.querySelectorAll("textarea"), (field) => field.value),
+      ),
+    ).not.toContain("Unsaved shopping draft");
+    await expect(taskRow(bobPage, "Buy pears together")).toHaveCount(0);
+    await expect(bobPage.getByText(/This Collection is no longer available/)).toBeVisible();
+    await expect(
+      collectionFilter.locator(`option[value="${ownerCollectionId}"]`),
+    ).not.toContainText("Family food");
+    await expect(membersDialog.getByText("No other Members yet.")).toBeVisible();
+    const deletion = otherSession.waitForEvent("dialog");
+    const deletingCollection = membersDialog
+      .getByRole("button", { name: "Delete Collection" })
+      .click();
+    const confirmation = await deletion;
+    const question = confirmation.message();
+    await confirmation.dismiss();
+    await deletingCollection;
+    expect(question).toBe(
+      'Permanently delete "Family food" and all its Tasks (3) for everyone? This cannot be undone.',
+    );
+    await expect(membersDialog).toBeVisible();
+    ownerClient.setAuth((await tokenFor(otherSession))!);
+    for (const [state, titles] of [
+      ["Active", ["Buy pears together", "Private shopping note"]],
+      ["Completed", ["Pantry check"]],
+    ] as const) {
+      const { page } = await ownerClient.query(api.privateTasks.list, {
+        collectionId: sharedTask.collectionId,
+        state,
+        paginationOpts: { numItems: 20, cursor: null },
+      });
+      expect(page.map(({ title }) => title).sort()).toEqual(titles);
+    }
+    otherSession.once("dialog", (dialog) => dialog.accept());
+    await membersDialog.getByRole("button", { name: "Delete Collection" }).click();
+    await expect(openMembers).toHaveCount(0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
     await Promise.all(users.map((userId) => clerk.users.deleteUser(userId)));
