@@ -28,6 +28,53 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("resumes an interrupted 601-Task snapshot and verifies every batch without duplicate IDs", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const source = Array.from({ length: 601 }, (_, index) => ({
+    ...rows[index % rows.length],
+    legacyId: String(index).padStart(4, "0"),
+  }));
+  const batch = (index: number) => ({
+    issuer,
+    rows: source.slice(index * 100, index * 100 + 100),
+    batch: { index, snapshot: "a".repeat(64), total: source.length },
+  });
+  await expect(t.mutation(migrate, batch(1))).rejects.toThrow(/previous/);
+  await t.mutation(migrate, batch(0));
+  await expect(
+    t.mutation(migrate, { ...batch(1), batch: { ...batch(1).batch, snapshot: "b".repeat(64) } }),
+  ).rejects.toThrow(/previous/);
+  await expect(t.mutation(migrate, { ...batch(1), rows: [source[99]] })).rejects.toThrow(
+    /previous/,
+  );
+  for (let pass = 0; pass < 2; pass++) {
+    for (let index = 0; index < 7; index++) {
+      const result = await t.mutation(migrate, batch(index));
+      expect(result.replay).toBe(pass === 1 || index === 0);
+      expect(result.verified).toBe(batch(index).rows.length);
+    }
+  }
+  let cursor: string | null = null;
+  let total = 0;
+  do {
+    const page: { count: number; cursor: string | null } = await t.query(
+      internal.cutover.countTasks,
+      { paginationOpts: { numItems: 100, cursor, maximumBytesRead: 1024 * 1024 } },
+    );
+    total += page.count;
+    cursor = page.cursor;
+  } while (cursor !== null);
+  expect(total).toBe(source.length);
+  const alice = t.withIdentity({ issuer, subject: "user_A" });
+  const first = await t.run((ctx) => ctx.db.query("tasks").first());
+  await alice.mutation(api.privateTasks.edit, {
+    taskId: first!._id,
+    expectedRevision: 0,
+    fields: { title: "Changed after migration" },
+  });
+  await expect(t.mutation(migrate, batch(0))).rejects.toThrow(/changed/);
+});
+
 it("reuses Private and preserves history and isolation across retries", async () => {
   const t = convexTest(schema, modules);
   const alice = t.withIdentity({ issuer, subject: "user_A", email: "same@example.org" });

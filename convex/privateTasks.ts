@@ -8,7 +8,7 @@ import {
   normalizeTaskDraft,
   taskCollectionMoveErrors,
 } from "../src/domain/task";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { ensurePrivateCollection, requireIdentity } from "./model/privateCollection";
 import { requireTaskRevision, taskRevision } from "./model/taskRevision";
@@ -160,6 +160,21 @@ export const remove = mutation({
   },
 });
 
+function projectTask(task: Doc<"tasks">) {
+  const { _id, collectionId, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
+  return {
+    id: _id,
+    collectionId,
+    title,
+    note,
+    dueDate,
+    createdDate,
+    modifiedDate,
+    taskState,
+    revision: taskRevision(task),
+  };
+}
+
 export const get = query({
   args: { taskId: v.id("tasks"), refresh: v.optional(v.number()) },
   returns: v.union(taskResult, v.null()),
@@ -168,18 +183,7 @@ export const get = query({
     const task = await ctx.db.get("tasks", taskId);
     if (!task) return null;
     await requireCollectionAccess(ctx, identity, task.collectionId);
-    const { _id, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
-    return {
-      id: _id,
-      collectionId: task.collectionId,
-      title,
-      note,
-      dueDate,
-      createdDate,
-      modifiedDate,
-      taskState,
-      revision: taskRevision(task),
-    };
+    return projectTask(task);
   },
 });
 
@@ -277,40 +281,22 @@ export const list = query({
         orderFields,
       );
     }
-    // When sorting by a different field, bound the due-date post-filter scan.
+    // Post-filter only when the requested order uses a different index.
     if (orderBy !== "By Due Date" && filter !== "All") {
       ordered = ordered.filterWith(async (task) => matchesTaskFilter(task, filter, today));
     }
+    // usePaginatedQuery supplies cursors and page size but no read budgets.
+    // This is a convex-helpers merged stream. Keep all caller options, including
+    // explicit limits and the endCursor used to refresh a fixed page.
     const result = await ordered.paginate({
+      maximumRowsRead: 1024,
+      maximumBytesRead: 4 * 1024 * 1024,
       ...paginationOpts,
-      maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? 1024, 1024),
     });
 
     return {
       ...result,
-      page: result.page.map(
-        ({
-          _id,
-          collectionId,
-          title,
-          note,
-          dueDate,
-          taskState,
-          createdDate,
-          modifiedDate,
-          revision,
-        }) => ({
-          id: _id,
-          collectionId,
-          revision: taskRevision({ revision }),
-          title,
-          note,
-          dueDate,
-          taskState,
-          createdDate,
-          modifiedDate,
-        }),
-      ),
+      page: result.page.map(projectTask),
     };
   },
 });

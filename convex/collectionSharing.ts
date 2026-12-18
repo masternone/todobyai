@@ -15,7 +15,6 @@ import {
 } from "./_generated/server";
 import {
   findMembership,
-  ownedCollections,
   recordCollectionChange,
   requireCollectionAccess,
   requireCollectionOwner,
@@ -170,12 +169,16 @@ export const transfer = mutation({
     await requireActiveIdentity(ctx, recipient.issuer, recipient.subject);
     await ensurePrivateCollection(ctx, recipient);
     const next = (await findUser(ctx, recipient))!;
-    const owned = await ownedCollections(ctx, next._id);
-    if (owned.some(({ name }) => name === collection.name))
+    const duplicate = await ctx.db
+      .query("collections")
+      .withIndex("by_ownerUserId_and_name", (q) =>
+        q.eq("ownerUserId", next._id).eq("name", collection.name),
+      )
+      .unique();
+    if (duplicate)
       throw new ConvexError(
         "This Member already owns a Collection with this name. Rename one before transferring ownership.",
       );
-    if (owned.length >= 100) throw new ConvexError("This Member already owns 100 Collections.");
     const previous = (await findUser(ctx, identity))!;
     await ctx.db.insert("collectionMembers", {
       collectionId,

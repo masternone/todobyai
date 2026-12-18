@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { taskActionError } from "./taskActionError";
+import { ConvexError } from "convex/values";
+import { taskActionError, taskAccessFailure } from "./taskActionError";
 
 describe("taskActionError", () => {
   it.each(["create", "save", "complete", "archive", "restore", "delete"] as const)(
@@ -28,6 +29,12 @@ describe("taskActionError", () => {
     expect(taskActionError(new Error("Sign in to access Tasks."), "create")).toContain(
       "Sign in again before you create",
     );
+  });
+
+  it("distinguishes revoked access from a retryable deletion conflict", () => {
+    expect(taskAccessFailure(new ConvexError("Task access denied."))).toBe("task");
+    expect(taskAccessFailure(new Error("Sign in to access Tasks."))).toBe("session");
+    expect(taskAccessFailure(new ConvexError("Task changed."))).toBeUndefined();
   });
 
   it("keeps expected validation feedback actionable", () => {

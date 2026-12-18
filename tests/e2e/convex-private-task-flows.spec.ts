@@ -137,6 +137,10 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(destination.locator("option:checked")).toHaveText("Private");
     await expect(destination).toHaveAttribute("required", "");
     await destination.selectOption({ label: "Groceries" });
+    await alicePage.keyboard.press("Escape");
+    await alicePage.getByRole("button", { name: "Add Task" }).click();
+    await expect(destination.locator("option:checked")).toHaveText("Private");
+    await destination.selectOption({ label: "Groceries" });
     await destination.focus();
     await alicePage.keyboard.press("Tab");
     await expect(collectionComposer.getByRole("textbox", { name: "Title" })).toBeFocused();
@@ -322,6 +326,9 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await draftDialog.getByRole("textbox", { name: "Note" }).fill("Draft kept through reconnect");
     await alicePage.context().setOffline(true);
     await expect(draftDialog.getByRole("status")).toContainText("Disconnected");
+    const disabledNote = draftDialog.getByRole("textbox", { name: "Note" });
+    await expect(disabledNote).toHaveCSS("cursor", "not-allowed");
+    await expect(disabledNote).toHaveCSS("opacity", "0.5");
     await expect(draftDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await taskRow(otherSession, edited).getByRole("button", { name: "Edit Task" }).click();
     await remoteEditor.getByRole("textbox", { name: "Note" }).fill("Changed while disconnected");
@@ -376,6 +383,17 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(rows).toHaveText([undated, edited]);
     await alicePage.getByRole("button", { name: "Due Today", exact: true }).click();
     await expect(rows).toHaveText([edited]);
+    await alicePage.context().setOffline(true);
+    await expect(
+      alicePage.getByRole("status").filter({ hasText: /Disconnected. Showing/ }),
+    ).toBeVisible();
+    await alicePage.clock.setFixedTime(new Date(Date.now() + 86400000));
+    await alicePage.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(taskRow(alicePage, edited).getByText("Due Today")).toBeVisible();
+    await alicePage.clock.setFixedTime(new Date());
+    await alicePage.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await alicePage.context().setOffline(false);
+    await expect(alicePage.getByRole("button", { name: "Add Task" })).toBeEnabled();
     await alicePage.getByRole("button", { name: "Past Due", exact: true }).click();
     await expect(alicePage.getByText("No active tasks match this filter.")).toBeVisible();
     await alicePage.getByRole("button", { name: "All", exact: true }).click();
@@ -582,6 +600,15 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await collectionFilter.selectOption(ownerCollectionId);
     await taskSort.selectOption("By Collection");
     await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await bobPage.context().setOffline(true);
+    await expect(
+      bobPage.getByRole("status").filter({ hasText: /Disconnected. Showing/ }),
+    ).toBeVisible();
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await bobPage.context().setOffline(false);
+    await expect(bobPage.getByRole("button", { name: "Add Task" })).toBeEnabled();
+    await expect(collectionFilter).toHaveValue(ownerCollectionId);
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
     await expect(otherSession.getByLabel("Collection Filter")).toHaveValue("");
     await expect(otherSession.getByLabel("Task Sort")).toHaveValue("Newest");
     for (const width of [390, 768, 1280]) {
@@ -750,8 +777,11 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await collectionFilter.selectOption(ownerCollectionId);
     await taskSort.selectOption("By Collection");
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Move to Collection" }).click();
+    await taskRow(otherSession, sharedTitle).getByRole("button", { name: "Delete Task" }).click();
+    await expect(deleteDialog(otherSession)).toBeVisible();
     await moveDestination.selectOption({ label: "Private" });
     await confirmMove.click();
+    await expect(deleteDialog(otherSession)).toHaveCount(0);
     await expect(moveDialog).toBeHidden();
     await expect(collectionFilter).toHaveValue(ownerCollectionId);
     await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
@@ -776,6 +806,15 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await moveDestination.selectOption({ label: `Family food (${aliceEmail})` });
     await confirmMove.click();
     await expect(movedEditor.getByText(/This Task changed in another session/)).toBeVisible();
+    await expect(movedEditor).toContainText(`This Task moved to Family food (${aliceEmail})`);
+    await expect(movedEditor).toContainText(
+      "All Members of this Collection will see your saved changes.",
+    );
+    await expect(movedEditor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await movedEditor.getByRole("button", { name: "Keep draft and use current version" }).click();
+    await expect(movedEditor).toContainText(
+      "All Members of this Collection will see your saved changes.",
+    );
     await expect(movedEditor.getByRole("textbox", { name: "Note" })).toHaveValue(
       "Draft before moving",
     );

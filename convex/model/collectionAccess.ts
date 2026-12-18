@@ -16,30 +16,23 @@ export async function recordCollectionChange(
   });
 }
 
-export function ownedCollections(ctx: QueryCtx, userId: Id<"users">) {
-  return ctx.db
-    .query("collections")
-    .withIndex("by_ownerUserId_and_name", (q) => q.eq("ownerUserId", userId))
-    .take(101);
-}
-
 export async function accessibleCollections(ctx: QueryCtx, identity: UserIdentity) {
   const user = await findUser(ctx, identity);
-  const [owned, memberships] = await Promise.all([
-    user ? ownedCollections(ctx, user._id) : [],
-    ctx.db
-      .query("collectionMembers")
-      .withIndex("by_issuer_and_clerkUserId", (q) =>
-        q.eq("issuer", identity.issuer).eq("clerkUserId", identity.subject),
-      )
-      .collect(),
-  ]);
-  const collections = new Map(owned.map((collection) => [collection._id, collection]));
-  const shared = await Promise.all(
-    memberships.map(({ collectionId }) => ctx.db.get("collections", collectionId)),
-  );
-  for (const collection of shared) {
-    if (collection?.kind === "shared") collections.set(collection._id, collection);
+  const collections = new Map<Id<"collections">, Doc<"collections">>();
+  if (user) {
+    const owned = ctx.db
+      .query("collections")
+      .withIndex("by_ownerUserId_and_name", (q) => q.eq("ownerUserId", user._id));
+    for await (const collection of owned) collections.set(collection._id, collection);
+  }
+  const memberships = ctx.db
+    .query("collectionMembers")
+    .withIndex("by_issuer_and_clerkUserId", (q) =>
+      q.eq("issuer", identity.issuer).eq("clerkUserId", identity.subject),
+    );
+  for await (const { collectionId } of memberships) {
+    const collection = await ctx.db.get("collections", collectionId);
+    if (collection?.kind === "shared") collections.set(collectionId, collection);
   }
   return { collections: [...collections.values()], userId: user?._id };
 }

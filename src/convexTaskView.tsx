@@ -1,3 +1,4 @@
+import { taskAccessFailure } from "./taskActionError";
 import { useAuth } from "@clerk/tanstack-react-start";
 import {
   useConvexAuth,
@@ -10,16 +11,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import {
-  privateTaskPageSize,
-  type PrivateTask,
-  type PrivateTaskListOptions,
-  type PrivateTaskSnapshot,
+  taskPageSize,
+  type TaskRecord,
+  type TaskListOptions,
+  type TaskSnapshot,
 } from "./client/convexTaskClient";
-import { taskActionError } from "./taskActionError";
 import {
   ConvexReadBoundary,
   ConvexSessionClient,
-  taskAccessFailure,
   useCollectionOwnerInfo,
   useConvexTaskConnection,
 } from "./convexSession";
@@ -41,7 +40,7 @@ export function ConvexTaskView({
   snapshot,
 }: {
   view: TaskViewName;
-  snapshot: PrivateTaskSnapshot | null;
+  snapshot: TaskSnapshot | null;
 }) {
   const { isSignedIn, sessionId, userId } = useAuth();
   if (!isSignedIn || !sessionId || !userId) return null;
@@ -63,7 +62,7 @@ function ConvexTaskSession({
   initialTasks,
 }: {
   view: TaskViewName;
-  initialTasks?: PrivateTask[];
+  initialTasks?: TaskRecord[];
 }) {
   const controls = useTaskViewControls(view);
   const [attempt, setAttempt] = useState(0);
@@ -86,7 +85,7 @@ function ConvexTaskSession({
       )}
     >
       <ConvexSessionClient>
-        <LivePrivateTasks
+        <LiveTasks
           controls={controls}
           initialTasks={attempt === 0 ? initialTasks : undefined}
           onRetry={retry}
@@ -96,47 +95,47 @@ function ConvexTaskSession({
   );
 }
 
-function LivePrivateTasks({
+function LiveTasks({
   controls,
   initialTasks,
   onRetry,
 }: {
   controls: TaskViewControls;
-  initialTasks?: PrivateTask[];
+  initialTasks?: TaskRecord[];
   onRetry: () => void;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const { client, connection, connected } = useConvexTaskConnection();
-  const [commandError, setCommandError] = useState<string | undefined>();
   const [denied, setDenied] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; collectionId?: string } | null>(null);
+  const [observed, setObserved] = useState<{ id: string; collectionId?: string } | null>(null);
   const refresh = connection.connectionCount;
   const collections = useQuery(
     api.collections.list,
     isAuthenticated && !denied ? { refresh } : "skip",
   );
-  const editor = useQueryResult({
+  const observation = useQueryResult({
     query: api.privateTasks.get,
     args:
-      isAuthenticated && !denied && editing
-        ? { taskId: editing.id as Id<"tasks">, refresh }
+      isAuthenticated && !denied && observed
+        ? { taskId: observed.id as Id<"tasks">, refresh }
         : "skip",
   });
-  if (editor.status === "error" && taskAccessFailure(editor.error) !== "task") throw editor.error;
-  const editedTask = editor.status === "success" ? editor.data : undefined;
-  const editorRevoked =
-    editor.status === "error" ||
+  if (observation.status === "error" && taskAccessFailure(observation.error) !== "task")
+    throw observation.error;
+  const observedTask = observation.status === "success" ? observation.data : undefined;
+  const accessRevoked =
+    observation.status === "error" ||
     Boolean(
-      editing &&
-      editedTask === null &&
+      observed &&
+      observedTask === null &&
       collections &&
-      !collections.some(({ id }) => id === editing.collectionId),
+      !collections.some(({ id }) => id === observed.collectionId),
     );
   useLayoutEffect(() => {
-    if (editing && editedTask && editing.collectionId !== editedTask.collectionId) {
-      setEditing({ id: editing.id, collectionId: editedTask.collectionId });
+    if (observed && observedTask && observed.collectionId !== observedTask.collectionId) {
+      setObserved({ id: observed.id, collectionId: observedTask.collectionId });
     }
-  }, [editing, editedTask]);
+  }, [observed, observedTask]);
   useCollectionOwnerInfo(isAuthenticated && connected && !denied);
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
@@ -145,7 +144,12 @@ function LivePrivateTasks({
   const moveToCollection = useMutation(api.privateTasks.moveToCollection);
   const remove = useMutation(api.privateTasks.remove);
   const [provisionFailed, setProvisionFailed] = useState(false);
-  const today = useLocalDay();
+  const localDay = useLocalDay();
+  const [lastConnectedDay, setLastConnectedDay] = useState(localDay);
+  useLayoutEffect(() => {
+    if (connected) setLastConnectedDay(localDay);
+  }, [connected, localDay]);
+  const today = connected ? localDay : lastConnectedDay;
   const { view, filter, sort, showCompleted, collectionFilter } = controls;
   const state = view === "Archive" ? "Archived" : "Active";
   const listFilters = {
@@ -158,12 +162,12 @@ function LivePrivateTasks({
   const subscribe =
     isAuthenticated &&
     !denied &&
-    (!collectionFilter || collections?.some(({ id }) => id === collectionFilter));
-  const tasks = usePrivateTaskList(
+    (!collectionFilter || !collections || collections.some(({ id }) => id === collectionFilter));
+  const tasks = useTaskList(
     subscribe ? { state, sort, ...listFilters } : "skip",
     matchesSnapshot ? initialTasks : undefined,
   );
-  const completed = usePrivateTaskList(
+  const completed = useTaskList(
     subscribe && view === "Tasks" && showCompleted
       ? { state: "Completed", sort: sort === "By Collection" ? sort : undefined, ...listFilters }
       : "skip",
@@ -192,20 +196,15 @@ function LivePrivateTasks({
     collections !== undefined &&
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
-    (!editing || editedTask !== undefined);
-  async function command<T>(
-    run: () => Promise<T>,
-    stateAction?: "restore" | "complete" | "archive",
-  ) {
+    (!observed || observedTask !== undefined);
+  async function command<T>(run: () => Promise<T>) {
     // Recheck at the event boundary. Never enqueue a new command while offline.
     if (!ready || !navigator.onLine || !client.connectionState().isWebSocketConnected)
       throw new Error("Tasks are disconnected.");
-    setCommandError(undefined);
     try {
       return await run();
     } catch (error) {
       if (taskAccessFailure(error) === "session") setDenied(true);
-      else if (stateAction) setCommandError(taskActionError(error, stateAction));
       throw error;
     }
   }
@@ -228,14 +227,12 @@ function LivePrivateTasks({
             );
           },
           moveTask: async (taskId, state, expectedRevision) => {
-            await command(
-              () =>
-                move({
-                  taskId: taskId as Id<"tasks">,
-                  state,
-                  expectedRevision: requireRevision(expectedRevision),
-                }),
-              state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
+            await command(() =>
+              move({
+                taskId: taskId as Id<"tasks">,
+                state,
+                expectedRevision: requireRevision(expectedRevision),
+              }),
             );
           },
           moveTaskToCollection: ({
@@ -268,12 +265,18 @@ function LivePrivateTasks({
       key={error ? "denied" : "authorized"}
       controls={controls}
       collections={error ? undefined : collections}
-      actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
       displayControlsDisabled={!connected}
-      editedTask={editedTask}
-      editorRevoked={editorRevoked}
-      onEditTaskChange={setEditing}
+      observedTask={
+        observedTask && collections
+          ? {
+              ...observedTask,
+              collection: collections.find(({ id }) => id === observedTask.collectionId),
+            }
+          : observedTask
+      }
+      accessRevoked={accessRevoked}
+      onObservedTaskChange={setObserved}
       connectionMessage={
         !connected
           ? connection.inflightMutations > 0
@@ -300,7 +303,7 @@ function LivePrivateTasks({
   );
 }
 
-type LiveTaskList = Omit<TaskViewList, "tasks"> & { tasks: PrivateTask[] };
+type LiveTaskList = Omit<TaskViewList, "tasks"> & { tasks: TaskRecord[] };
 
 function withCollections(
   list: LiveTaskList,
@@ -315,15 +318,12 @@ function withCollections(
   return { ...list, tasks };
 }
 
-function usePrivateTaskList(
-  options: PrivateTaskListOptions | "skip",
-  initialTasks?: PrivateTask[],
-): LiveTaskList {
+function useTaskList(options: TaskListOptions | "skip", initialTasks?: TaskRecord[]): LiveTaskList {
   const [loadedOnce, setLoadedOnce] = useState(false);
-  const cache = useRef<{ key: string; tasks: PrivateTask[] } | null>(null);
+  const cache = useRef<{ key: string; tasks: TaskRecord[] } | null>(null);
   const queryKey = options === "skip" ? "skip" : JSON.stringify({ ...options, refresh: undefined });
   const pages = usePaginatedQuery(api.privateTasks.list, options, {
-    initialNumItems: privateTaskPageSize,
+    initialNumItems: taskPageSize,
   });
   const loadingFirst = pages.status === "LoadingFirstPage";
 
@@ -340,7 +340,7 @@ function usePrivateTaskList(
       ? { ...options, undated: true as const }
       : "skip";
   const undated = usePaginatedQuery(api.privateTasks.list, undatedOptions, {
-    initialNumItems: privateTaskPageSize,
+    initialNumItems: taskPageSize,
   });
   const next = undatedOptions === "skip" ? pages : undated;
   const pending =
@@ -362,7 +362,7 @@ function usePrivateTaskList(
     isLoading: loadingFirst || (undatedOptions !== "skip" && undated.status === "LoadingFirstPage"),
     loadMore:
       next.status === "CanLoadMore" || pending
-        ? { run: () => next.loadMore(privateTaskPageSize), pending }
+        ? { run: () => next.loadMore(taskPageSize), pending }
         : undefined,
   };
 }

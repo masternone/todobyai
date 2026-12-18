@@ -1,7 +1,7 @@
 // @vitest-environment edge-runtime
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import type { FunctionArgs } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { describe, expect, it } from "vitest";
 import type { TaskState } from "../src/domain/task";
 import { api } from "./_generated/api";
@@ -33,6 +33,56 @@ async function privateId(client: ReturnType<typeof setup>["alice"]) {
 }
 
 describe("Private Tasks", () => {
+  it("pages through 50 large Notes within transaction limits", async () => {
+    const backend = convexTest({ schema, modules, transactionLimits: true });
+    const alice = backend.withIdentity({ issuer, subject: "alice" });
+    const collectionId = await privateId(alice);
+    const note = "a".repeat(500 * 1024);
+    const ids = new Set<string>();
+    for (let index = 0; index < 50; index++) {
+      ids.add(
+        await alice.mutation(api.privateTasks.create, { collectionId, title: String(index), note }),
+      );
+    }
+    let cursor: string | null = null;
+    for (let i = 0; i < 50; i++) {
+      const result: FunctionReturnType<typeof api.privateTasks.list> = await alice.query(
+        api.privateTasks.list,
+        {
+          paginationOpts: { numItems: 50, cursor },
+        },
+      );
+      for (const task of result.page) {
+        expect(ids.delete(task.id)).toBe(true);
+        expect(task.note).toBe(note);
+      }
+      if (result.isDone) break;
+      expect(result.continueCursor).not.toBe(cursor);
+      cursor = result.continueCursor;
+    }
+    expect(ids.size).toBe(0);
+    const small = await alice.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 50, cursor: null, maximumBytesRead: 1000 },
+    });
+    expect(small.page).toHaveLength(1);
+  });
+
+  it("honors caller read limits and continues from a short page", async () => {
+    const { alice } = setup();
+    const collectionId = await privateId(alice);
+    for (const title of ["A", "B", "C"])
+      await alice.mutation(api.privateTasks.create, { collectionId, title });
+    const first = await alice.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 50, cursor: null, maximumRowsRead: 1, id: 10 },
+    });
+    expect(first.page).toHaveLength(1);
+    expect(first.isDone).toBe(false);
+    const rest = await alice.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 50, cursor: first.continueCursor, id: 10 },
+    });
+    expect([...first.page, ...rest.page].map((t) => t.title).sort()).toEqual(["A", "B", "C"]);
+  });
+
   it("paginates by Collection and keeps duplicate names and Task States distinct", async () => {
     const { alice, bob, backend } = setup();
     const alicePrivate = await privateId(alice);
@@ -446,9 +496,9 @@ describe("Private Tasks", () => {
         fields: { title: "Newer" },
       });
       const before = await alice.query(api.privateTasks.get, { taskId });
-      await expect(
-        alice.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state }),
-      ).rejects.toThrow("Task changed.");
+      const stale = alice.mutation(api.privateTasks.move, { taskId, expectedRevision: 0, state });
+      await expect(stale).rejects.toThrow("Task changed.");
+      await expect(stale).rejects.not.toThrow("Newer");
       await expect(
         alice.mutation(api.privateTasks.remove, { taskId, expectedRevision: 0 }),
       ).rejects.toThrow("Task changed.");

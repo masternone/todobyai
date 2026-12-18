@@ -8,7 +8,7 @@ const inactiveButton = "border-control-rule bg-surface text-ink hover:bg-app-can
 const activeButton = "border-accent bg-accent text-surface hover:bg-accent-hover";
 export const iconButton = `${buttonShape} ${inactiveButton} h-11 min-h-11 w-11 p-0`;
 export const fieldClass =
-  "focus-ring min-h-11 w-full rounded-md border border-control-rule bg-surface px-3 text-ink";
+  "focus-ring min-h-11 w-full rounded-md border border-control-rule bg-surface px-3 text-ink disabled:cursor-not-allowed disabled:opacity-50";
 export function buttonClass(active = false): string {
   return cx(buttonShape, active ? activeButton : inactiveButton);
 }

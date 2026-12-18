@@ -1,7 +1,7 @@
 import { useAuth } from "@clerk/tanstack-react-start";
 import { ConvexReactClient, useAction, useConvex, useConvexConnectionState } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { ConvexError } from "convex/values";
+import { taskAccessFailure } from "./taskActionError";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../convex/_generated/api";
 import { getConvexTaskUrl } from "./taskBackend";
@@ -76,11 +76,4 @@ export class ConvexReadBoundary extends Component<{
   render() {
     return this.state.failed ? this.props.fallback(this.state.accessDenied) : this.props.children;
   }
-}
-
-export function taskAccessFailure(error: unknown) {
-  const reason =
-    error instanceof ConvexError ? error.data : error instanceof Error ? error.message : "";
-  if (reason === "Sign in to access Tasks.") return "session";
-  if (reason === "Task access denied.") return "task";
 }

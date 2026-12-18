@@ -26,7 +26,7 @@ import {
   type TaskViewSort,
 } from "./taskAppState";
 
-import { taskActionError } from "./taskActionError";
+import { taskAccessFailure, taskActionError } from "./taskActionError";
 import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
 import { ConfirmationDialog } from "./confirmationDialog";
@@ -50,11 +50,14 @@ const emptyListText: Record<TaskState, string> = {
   Completed: "No completed tasks match this filter.",
   Archived: "No archived tasks yet.",
 };
-type DeleteConfirmation = TaskListItem | null;
+type DeleteConfirmation = Pick<TaskListItem, "id" | "title" | "revision"> & {
+  collectionId?: string;
+};
 type TaskRowActions = {
   disabled?: boolean;
   onEdit: (task: TaskListItem, trigger: HTMLButtonElement) => void;
   onDelete: (task: TaskListItem) => void;
+  failure?: { taskId: string; message: string };
   onMove: (taskId: string, state: TaskState, revision?: number) => Promise<void>;
   onMoveToCollection?: (task: TaskListItem, trigger: HTMLButtonElement) => void;
 };
@@ -95,21 +98,19 @@ export function TaskView({
   today,
   changesDisabled = false,
   displayControlsDisabled = changesDisabled,
-  actionNotice,
   connectionMessage,
-  editedTask,
-  editorRevoked,
-  onEditTaskChange,
+  observedTask,
+  accessRevoked,
+  onObservedTaskChange,
 }: {
   controls: TaskViewControls;
   collections?: CollectionChoice[];
   changesDisabled?: boolean;
   displayControlsDisabled?: boolean;
-  actionNotice?: string;
   connectionMessage?: string;
-  editedTask?: TaskListItem | null;
-  editorRevoked?: boolean;
-  onEditTaskChange?: (editing: { id: string; collectionId?: string } | null) => void;
+  observedTask?: TaskListItem | null;
+  accessRevoked?: boolean;
+  onObservedTaskChange?: (editing: { id: string; collectionId?: string } | null) => void;
   actions?: TaskActions;
   lists: Partial<Record<TaskState, TaskViewList>>;
   isLoading: boolean;
@@ -122,7 +123,7 @@ export function TaskView({
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   function closeEditor() {
     setEditingTask(null);
-    onEditTaskChange?.(null);
+    onObservedTaskChange?.(null);
     const trigger = editTrigger.current;
     window.requestAnimationFrame(() => {
       (trigger?.isConnected && !trigger.disabled ? trigger : headingRef.current)?.focus();
@@ -132,7 +133,7 @@ export function TaskView({
   const collectionUnavailable = Boolean(
     collectionFilter && collections && !collections.some(({ id }) => id === collectionFilter),
   );
-  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -146,16 +147,22 @@ export function TaskView({
   const moveToCollection = actions?.moveTaskToCollection;
   const toast = useToast();
 
+  function closeDelete() {
+    setDeleteConfirmation(null);
+    setDeleteError(null);
+    onObservedTaskChange?.(null);
+  }
+
   useLayoutEffect(() => {
-    if (editorRevoked && editingTask) closeEditor();
+    if (accessRevoked && editingTask) closeEditor();
+    if (accessRevoked && deleteConfirmation) closeDelete();
     if (!collections) return;
     const lost = (collectionId?: string) =>
       collectionId && !collections.some(({ id }) => id === collectionId);
     if (lost(composer.draft.collectionId)) composer.cancel();
     if (lost(collectionMove?.sourceCollectionId)) setCollectionMove(null);
-    if (lost(deleteConfirmation?.collection?.id)) {
-      setDeleteConfirmation(null);
-      setDeleteError(null);
+    if (lost(deleteConfirmation?.collectionId)) {
+      closeDelete();
       deleteReturnFocusRef.current = null;
     }
   });
@@ -178,13 +185,21 @@ export function TaskView({
     setDeleteError(null);
     try {
       await actions.deleteTask(taskId, deleteConfirmation.revision);
-      setDeleteConfirmation(null);
+      closeDelete();
       window.requestAnimationFrame(() => {
         const target = deleteReturnFocusRef.current;
         (target?.isConnected ? target : headingRef.current)?.focus();
       });
     } catch (error) {
-      setDeleteError(taskActionError(error, "delete"));
+      const message = taskActionError(error, "delete");
+      if (taskAccessFailure(error)) {
+        closeDelete();
+        deleteReturnFocusRef.current = null;
+        setFailure({ taskId, message });
+        headingRef.current?.focus();
+      } else {
+        setDeleteError(message);
+      }
     } finally {
       setDeleting(false);
     }
@@ -192,6 +207,10 @@ export function TaskView({
 
   const sections: TaskState[] =
     view === "Archive" ? ["Archived"] : showCompleted ? ["Active", "Completed"] : ["Active"];
+  const [failure, setFailure] = useState<TaskRowActions["failure"]>();
+  const showPageError =
+    failure &&
+    !sections.some((state) => lists[state]?.tasks.some(({ id }) => id === failure.taskId));
   const moveTask = collectionMove
     ? sections
         .flatMap((state) => lists[state]?.tasks ?? [])
@@ -207,9 +226,9 @@ export function TaskView({
   return (
     <>
       <TaskPageHeader title={view} headingRef={headingRef} />
-      {actionNotice ? (
+      {showPageError ? (
         <p className="my-4 text-danger" role="alert">
-          {actionNotice}
+          {failure.message}
         </p>
       ) : null}
       {connectionMessage ? (
@@ -221,9 +240,10 @@ export function TaskView({
         <TaskEditor
           key={editingTask.id}
           task={editingTask}
+          collections={collections}
           current={
-            onEditTaskChange
-              ? editedTask
+            onObservedTaskChange
+              ? observedTask
               : (Object.values(lists)
                   .flatMap((list) => list?.tasks ?? [])
                   .find((task) => task.id === editingTask.id) ?? editingTask)
@@ -257,7 +277,6 @@ export function TaskView({
           }}
           onCancel={composer.cancel}
           onChange={composer.updateDraft}
-          onClose={composer.requestClose}
           onCreated={composer.created}
         />
       ) : null}
@@ -296,7 +315,7 @@ export function TaskView({
                 onEdit: (task, trigger) => {
                   editTrigger.current = trigger;
                   setEditingTask(task);
-                  onEditTaskChange?.({ id: task.id, collectionId: task.collection?.id });
+                  onObservedTaskChange?.({ id: task.id, collectionId: task.collection?.id });
                 },
                 onDelete: (task) => {
                   const row = document.activeElement?.closest("article");
@@ -304,9 +323,25 @@ export function TaskView({
                   deleteReturnFocusRef.current =
                     neighbor?.querySelector("button:not(:disabled)") ?? null;
                   setDeleteError(null);
-                  setDeleteConfirmation(task);
+                  const { id, title, revision, collection } = task;
+                  setDeleteConfirmation({ id, title, revision, collectionId: collection?.id });
+                  onObservedTaskChange?.({ id, collectionId: collection?.id });
                 },
-                onMove: actions.moveTask,
+                failure,
+                onMove: async (taskId, state, revision) => {
+                  setFailure(undefined);
+                  try {
+                    await actions.moveTask(taskId, state, revision);
+                  } catch (error) {
+                    const action =
+                      state === "Active"
+                        ? "restore"
+                        : state === "Completed"
+                          ? "complete"
+                          : "archive";
+                    setFailure({ taskId, message: taskActionError(error, action) });
+                  }
+                },
                 onMoveToCollection:
                   moveToCollection && collections && collections.length > 1
                     ? (task, trigger) => {
@@ -358,7 +393,7 @@ export function TaskView({
         pending={deleting}
         title={deleteConfirmation ? `Delete "${deleteConfirmation.title}"?` : "Delete Task?"}
         onCancel={() => {
-          if (!deleting) setDeleteConfirmation(null);
+          if (!deleting) closeDelete();
         }}
         onConfirm={() => void confirmDelete()}
       />
@@ -381,7 +416,6 @@ function useTaskComposer() {
     draft,
     open,
     openNew: () => setOpen(true),
-    requestClose: () => setOpen(false),
     updateDraft: setDraft,
   };
 }
@@ -650,7 +684,6 @@ function TaskComposerDialog({
   onAdd,
   onCancel,
   onChange,
-  onClose,
   onCreated,
 }: {
   collections?: CollectionChoice[];
@@ -660,7 +693,6 @@ function TaskComposerDialog({
   onChange: (draft: TaskDraftFields) => void;
   message?: string;
   disabled?: boolean;
-  onClose: () => void;
   onCreated: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -673,7 +705,7 @@ function TaskComposerDialog({
   function requestClose() {
     if (saving) return;
     if (!hasDraftContent) {
-      onClose();
+      onCancel();
       return;
     }
 
@@ -982,6 +1014,7 @@ function TaskListSkeleton() {
 }
 
 function TaskEditor({
+  collections,
   task,
   current,
   message,
@@ -990,6 +1023,7 @@ function TaskEditor({
   onClose,
 }: {
   task: TaskListItem;
+  collections?: CollectionChoice[];
   current?: TaskListItem | null;
   message?: string;
   disabled: boolean;
@@ -1064,6 +1098,14 @@ function TaskEditor({
           <p role="alert" className="mb-4 text-danger">
             This Task was deleted in another session. Your draft is preserved below. Copy any text
             you need before closing it.
+          </p>
+        ) : null}
+        {current?.collection && collections && current.collection.id !== task.collection?.id ? (
+          <p role="status" className="mb-4 wrap-anywhere font-semibold">
+            This Task moved to {collectionLabel(current.collection, collections)}.{" "}
+            {current.collection.kind === "shared"
+              ? "All Members of this Collection will see your saved changes."
+              : "Only you will see your saved changes."}
           </p>
         ) : null}
         {changed && current ? (
@@ -1195,23 +1237,15 @@ function TaskRow({
   actions?: TaskRowActions;
 }) {
   const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const actionError = actions?.failure?.taskId === task.id ? actions.failure.message : undefined;
   const pastDue = isPastDue(task, today);
   const dueToday = isDueToday(task, today);
   const disabled = !actions || actions.disabled || saving;
   async function move(state: TaskState) {
     if (disabled) return;
     setSaving(true);
-    setActionError(null);
     try {
       await actions!.onMove(task.id, state, task.revision);
-    } catch (error) {
-      setActionError(
-        taskActionError(
-          error,
-          state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
-        ),
-      );
     } finally {
       setSaving(false);
     }

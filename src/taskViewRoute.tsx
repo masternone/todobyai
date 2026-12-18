@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { loadPrivateTasks } from "./client/convexTaskClient";
+import { loadTasks } from "./client/convexTaskClient";
 import type { TaskViewName } from "./taskAppState";
 
 const ConvexTaskView = lazy(() =>
@@ -7,7 +7,7 @@ const ConvexTaskView = lazy(() =>
 );
 
 export async function loadTaskViewRoute(view: TaskViewName) {
-  return loadPrivateTasks({ data: view });
+  return loadTasks({ data: view });
 }
 
 export function TaskViewRoute({

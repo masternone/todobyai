@@ -89,7 +89,7 @@ npm run dev
 
 Sign in through Clerk and open `/task`. Add a Task, then check that it appears in another session signed in as the same User.
 
-Manage Collections is available at `/collections` and in the navigation beside Tasks and Archive. Users can create and rename owned Collections. Names are trimmed, must contain 1 to 100 characters, and must be unique for their Owner. Private is reserved without regard to case. A User can own up to 100 Collections, including Private.
+Manage Collections is available at `/collections` and in the navigation beside Tasks and Archive. Users can create and rename owned Collections. Names are trimmed, must contain 1 to 100 characters, and must be unique for their Owner. Private is reserved without regard to case.
 
 Select Members on a shared Collection's row to open its membership dialog. The Owner can add an existing User by entering their complete verified Clerk email. Access starts immediately and follows the recipient's Clerk User ID if their email changes. Members can perform the same Task actions and receive live updates to the Collection's Tasks.
 
