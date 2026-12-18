@@ -44,3 +44,17 @@ Avoid branches for cosmetic differences, one-off viewport tweaks, speculative fu
 When a design asks for a richer select control, keep a native `<select>` as the baseline first. Explore styling and progressive enhancement with platform features such as customizable `<select>` (`appearance: base-select`, `::picker(select)`, `:open`, `::picker-icon`, and `<selectedcontent>`) before replacing the control with a custom listbox or branching by browser.
 
 Use a custom select implementation only when the product behavior cannot be expressed with the native control plus enhancement, and document the accessibility, keyboard, form, and fallback behavior that the custom implementation must preserve.
+
+<!-- convex-ai-start -->
+
+This project uses [Convex](https://convex.dev) as its backend.
+
+When working on Convex code, **always read
+`convex/_generated/ai/guidelines.md` first** for important guidelines on
+how to correctly use Convex APIs and patterns. The file contains rules that
+override what you may have learned about Convex from training data.
+
+Convex agent skills for common tasks can be installed by running
+`npx convex ai-files install`.
+
+<!-- convex-ai-end -->

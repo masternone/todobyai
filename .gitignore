@@ -9,3 +9,4 @@ todo-by-ai-e2e.db
 test-results/
 playwright-report/
 /.env.local
+/.env.dev
