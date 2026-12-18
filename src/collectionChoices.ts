@@ -8,16 +8,22 @@ export type CollectionChoice = {
 };
 
 export function collectionLabel(collection: CollectionChoice, choices: CollectionChoice[]) {
+  const owner = ownerLabelForDuplicateCollection(collection, choices);
+  return owner ? `${collection.name} (${owner})` : collection.name;
+}
+
+export function ownerLabelForDuplicateCollection(
+  collection: CollectionChoice,
+  choices: CollectionChoice[],
+) {
   const duplicates = choices.filter(
     (other) => other.id !== collection.id && other.name === collection.name,
   );
-  if (!duplicates.length) return collection.name;
+  if (!duplicates.length) return undefined;
   const { ownerEmail, ownerId } = collection;
-  const owner =
-    !ownerEmail || duplicates.some((other) => other.ownerEmail === ownerEmail)
-      ? ownerId
-      : ownerEmail;
-  return `${collection.name} (${owner})`;
+  return !ownerEmail || duplicates.some((other) => other.ownerEmail === ownerEmail)
+    ? ownerId
+    : ownerEmail;
 }
 
 export type CollectionControls = {
