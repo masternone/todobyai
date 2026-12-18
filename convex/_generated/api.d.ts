@@ -9,12 +9,14 @@
  */
 
 import type * as model_privateCollection from "../model/privateCollection.js";
+import type * as model_taskRevision from "../model/taskRevision.js";
 import type * as privateTasks from "../privateTasks.js";
 
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
   "model/privateCollection": typeof model_privateCollection;
+  "model/taskRevision": typeof model_taskRevision;
   privateTasks: typeof privateTasks;
 }>;
 

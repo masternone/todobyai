@@ -2,12 +2,13 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import { ConvexError, v } from "convex/values";
 import { canChangeTaskState, editTaskFields, normalizeTaskDraft } from "../src/domain/task";
 import type { Id } from "./_generated/dataModel";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import {
   ensurePrivateCollection,
   findPrivateCollection,
   requireIdentity,
 } from "./model/privateCollection";
+import { requireTaskRevision, taskRevision } from "./model/taskRevision";
 import { taskFields, taskState } from "./schema";
 
 const editableFields = {
@@ -15,6 +16,8 @@ const editableFields = {
   note: v.optional(taskFields.note),
   dueDate: v.optional(taskFields.dueDate),
 };
+const taskResult = v.object({ id: v.id("tasks"), ...taskFields, revision: v.number() });
+const expectedRevision = v.number();
 const emptyPage = { page: [], isDone: true, continueCursor: "" };
 
 export const provision = mutation({
@@ -40,24 +43,28 @@ export const create = mutation({
       createdDate: now,
       modifiedDate: now,
       taskState: "Active",
+      revision: 0,
     });
   },
 });
 
-async function requirePrivateTask(ctx: MutationCtx, taskId: Id<"tasks">) {
+async function requirePrivateTask(ctx: MutationCtx | QueryCtx, taskId: Id<"tasks">) {
   const collection = await findPrivateCollection(ctx, await requireIdentity(ctx));
   const task = await ctx.db.get("tasks", taskId);
-  if (!task || task.collectionId !== collection?._id) throw new ConvexError("Task not found.");
+  if (task && task.collectionId !== collection?._id) throw new ConvexError("Task access denied.");
+  if (!task) throw new ConvexError("Task not found.");
   return task;
 }
 
 export const edit = mutation({
-  args: { taskId: v.id("tasks"), fields: v.object(editableFields).partial() },
+  args: { taskId: v.id("tasks"), expectedRevision, fields: v.object(editableFields).partial() },
   returns: v.null(),
-  handler: async (ctx, { taskId, fields }) => {
+  handler: async (ctx, { taskId, expectedRevision, fields }) => {
     const task = await requirePrivateTask(ctx, taskId);
+    const revision = requireTaskRevision(task, expectedRevision);
     await ctx.db.patch("tasks", taskId, {
       ...editTaskFields(task, fields),
+      revision,
       modifiedDate: new Date().toISOString(),
     });
     return null;
@@ -65,13 +72,15 @@ export const edit = mutation({
 });
 
 export const move = mutation({
-  args: { taskId: v.id("tasks"), state: taskState },
+  args: { taskId: v.id("tasks"), expectedRevision, state: taskState },
   returns: v.null(),
-  handler: async (ctx, { taskId, state }) => {
+  handler: async (ctx, { taskId, expectedRevision, state }) => {
     const task = await requirePrivateTask(ctx, taskId);
+    const revision = requireTaskRevision(task, expectedRevision);
     if (canChangeTaskState(task.taskState, state)) {
       await ctx.db.patch("tasks", taskId, {
         taskState: state,
+        revision,
         modifiedDate: new Date().toISOString(),
       });
     }
@@ -80,18 +89,42 @@ export const move = mutation({
 });
 
 export const remove = mutation({
-  args: { taskId: v.id("tasks") },
+  args: { taskId: v.id("tasks"), expectedRevision },
   returns: v.null(),
-  handler: async (ctx, { taskId }) => {
-    await requirePrivateTask(ctx, taskId);
+  handler: async (ctx, { taskId, expectedRevision }) => {
+    requireTaskRevision(await requirePrivateTask(ctx, taskId), expectedRevision);
     await ctx.db.delete("tasks", taskId);
     return null;
+  },
+});
+
+export const get = query({
+  args: { taskId: v.id("tasks"), refresh: v.optional(v.number()) },
+  returns: v.union(taskResult, v.null()),
+  handler: async (ctx, { taskId }) => {
+    const collection = await findPrivateCollection(ctx, await requireIdentity(ctx));
+    const task = await ctx.db.get("tasks", taskId);
+    if (!task) return null;
+    if (task.collectionId !== collection?._id) throw new ConvexError("Task access denied.");
+    const { _id, title, note, dueDate, createdDate, modifiedDate, taskState } = task;
+    return {
+      id: _id,
+      title,
+      note,
+      dueDate,
+      createdDate,
+      modifiedDate,
+      taskState,
+      revision: taskRevision(task),
+    };
   },
 });
 
 export const list = query({
   args: {
     paginationOpts: paginationOptsValidator,
+    // Refresh the subscription on reconnect before writes resume.
+    refresh: v.optional(v.number()),
     state: v.optional(taskState),
     sort: v.optional(
       v.union(
@@ -105,7 +138,7 @@ export const list = query({
     today: v.optional(v.string()),
     undated: v.optional(v.literal(true)),
   },
-  returns: paginationResultValidator(v.object({ id: v.id("tasks"), ...taskFields })),
+  returns: paginationResultValidator(taskResult),
   handler: async (
     ctx,
     { paginationOpts, state = "Active", sort = "Newest", filter = "All", today = "", undated },
@@ -159,8 +192,9 @@ export const list = query({
     return {
       ...result,
       page: result.page.map(
-        ({ _id, title, note, dueDate, taskState, createdDate, modifiedDate }) => ({
+        ({ _id, title, note, dueDate, taskState, createdDate, modifiedDate, revision }) => ({
           id: _id,
+          revision: taskRevision({ revision }),
           title,
           note,
           dueDate,

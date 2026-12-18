@@ -17,6 +17,11 @@ export function taskActionError(error: unknown, action: TaskAction): string {
     if (error.name === "AuthenticationRequiredError" || reason === "Sign in to access Tasks.") {
       return `Sign in again before you ${action} the task. Your changes are still here.`;
     }
+    if (typeof reason === "string" && reason.startsWith("Task changed.")) return reason;
+    if (reason === "Tasks are disconnected.")
+      return "Disconnected. Your change was not sent. Reconnect before trying again.";
+    if (reason === "Task access denied.")
+      return "Task access was denied. Refresh Tasks or sign in again.";
     if (reason === "Title is required.") {
       return "Title is required. Enter a title and try again.";
     }

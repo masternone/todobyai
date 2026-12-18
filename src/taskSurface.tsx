@@ -21,7 +21,7 @@ import {
 import { useAppAuth } from "./auth";
 import { taskActionError } from "./taskActionError";
 
-type TaskListItem = Omit<Task, "ownerUserId">;
+export type TaskListItem = Omit<Task, "ownerUserId"> & { revision?: number };
 export type TaskViewList = {
   tasks: TaskListItem[];
   isLoading: boolean;
@@ -33,11 +33,12 @@ const emptyListText: Record<TaskState, string> = {
   Completed: "No completed tasks match this filter.",
   Archived: "No archived tasks yet.",
 };
-type DeleteConfirmation = { id: string; title: string } | null;
+type DeleteConfirmation = TaskListItem | null;
 type TaskRowActions = {
+  disabled?: boolean;
+  onEdit: (task: TaskListItem) => void;
   onDelete: (task: TaskListItem) => void;
-  onMove: (taskId: string, state: TaskState) => Promise<void>;
-  onUpdate: (taskId: string, input: TaskDraftFields) => Promise<void>;
+  onMove: (taskId: string, state: TaskState, revision?: number) => Promise<void>;
 };
 
 const emptyDraft: TaskDraftFields = { title: "", note: "", dueDate: "" };
@@ -99,8 +100,18 @@ export function TaskView({
   error,
   onRetry,
   today,
+  changesDisabled = false,
+  actionNotice,
+  connectionMessage,
+  editedTask,
+  onEditTaskChange,
 }: {
   controls: TaskViewControls;
+  changesDisabled?: boolean;
+  actionNotice?: string;
+  connectionMessage?: string;
+  editedTask?: TaskListItem | null;
+  onEditTaskChange?: (id: string | null) => void;
   actions?: TaskActions;
   lists: Partial<Record<TaskState, TaskViewList>>;
   isLoading: boolean;
@@ -109,6 +120,11 @@ export function TaskView({
   today: string;
 }) {
   const composer = useTaskComposer();
+  const [editingTask, setEditingTask] = useState<TaskListItem | null>(null);
+  function closeEditor() {
+    setEditingTask(null);
+    onEditTaskChange?.(null);
+  }
   const { view, showCompleted } = controls;
   const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation>(null);
   const [deleting, setDeleting] = useState(false);
@@ -117,7 +133,7 @@ export function TaskView({
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
 
   async function confirmDelete() {
-    if (!actions || !deleteConfirmation || deleting) {
+    if (!actions || changesDisabled || !deleteConfirmation || deleting) {
       return;
     }
 
@@ -125,7 +141,7 @@ export function TaskView({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await actions.deleteTask(taskId);
+      await actions.deleteTask(taskId, deleteConfirmation.revision);
       setDeleteConfirmation(null);
       window.requestAnimationFrame(() => {
         const target = deleteReturnFocusRef.current;
@@ -144,8 +160,37 @@ export function TaskView({
   return (
     <>
       <TaskSurfaceHeader title={view} headingRef={headingRef} />
+      {actionNotice ? (
+        <p className="my-4 text-danger" role="alert">
+          {actionNotice}
+        </p>
+      ) : null}
+      {connectionMessage ? (
+        <p className="my-4 text-ink-muted" role="status">
+          {connectionMessage}
+        </p>
+      ) : null}
+      {editingTask && actions ? (
+        <TaskEditor
+          key={editingTask.id}
+          task={editingTask}
+          current={
+            onEditTaskChange
+              ? editedTask
+              : (Object.values(lists)
+                  .flatMap((list) => list?.tasks ?? [])
+                  .find((task) => task.id === editingTask.id) ?? editingTask)
+          }
+          message={connectionMessage}
+          disabled={changesDisabled}
+          onUpdate={actions.updateTask}
+          onClose={closeEditor}
+        />
+      ) : null}
       {composer.open && actions ? (
         <TaskComposerDialog
+          message={connectionMessage}
+          disabled={changesDisabled}
           draft={composer.draft}
           onAdd={actions.addTask}
           onCancel={composer.cancel}
@@ -154,11 +199,13 @@ export function TaskView({
           onCreated={composer.created}
         />
       ) : null}
-      <TaskSurfaceControls
-        controls={controls}
-        addDisabled={isLoading || !actions}
-        onAdd={composer.openNew}
-      />
+      <fieldset disabled={changesDisabled} className="min-w-0">
+        <TaskSurfaceControls
+          controls={controls}
+          addDisabled={isLoading || !actions || changesDisabled}
+          onAdd={composer.openNew}
+        />
+      </fieldset>
       {error ? <TaskReadError message={error} pending={isLoading} onRetry={onRetry} /> : null}
       {sections.map((state) => {
         const list = lists[state];
@@ -172,22 +219,28 @@ export function TaskView({
             today={today}
             actions={
               actions && {
+                disabled: changesDisabled,
+                onEdit: (task) => {
+                  setEditingTask(task);
+                  onEditTaskChange?.(task.id);
+                },
                 onDelete: (task) => {
                   const row = document.activeElement?.closest("article");
                   const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
                   deleteReturnFocusRef.current =
                     neighbor?.querySelector("button:not(:disabled)") ?? null;
                   setDeleteError(null);
-                  setDeleteConfirmation({ id: task.id, title: task.title });
+                  setDeleteConfirmation(task);
                 },
                 onMove: actions.moveTask,
-                onUpdate: actions.updateTask,
               }
             }
           />
         );
       })}
       <ConfirmationDialog
+        statusMessage={connectionMessage}
+        confirmDisabled={changesDisabled}
         cancelLabel="Keep Task"
         confirmLabel="Delete Task"
         description="This permanently removes the task from Todo by AI. It cannot be undone."
@@ -448,6 +501,7 @@ function AddTaskButton({ disabled, onClick }: { disabled: boolean; onClick: () =
 }
 
 function TaskComposer({
+  disabled = false,
   draft,
   saving,
   titleInputRef,
@@ -459,6 +513,7 @@ function TaskComposer({
 }: {
   draft: TaskDraftFields;
   saving: boolean;
+  disabled?: boolean;
   titleInputRef?: React.RefObject<HTMLInputElement | null>;
   onAdd: (input: TaskDraftFields) => Promise<void>;
   onCancel: () => void;
@@ -473,7 +528,7 @@ function TaskComposer({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (titleMissing || saving) {
+    if (disabled || titleMissing || saving) {
       setShowTitleRequired(titleMissing);
       return;
     }
@@ -491,7 +546,7 @@ function TaskComposer({
 
   return (
     <form className="task-form" onSubmit={submit}>
-      <fieldset className="task-form min-w-0" disabled={saving}>
+      <fieldset className="task-form min-w-0" disabled={saving || disabled}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1.5">
             <span className="text-xs font-bold text-ink-muted">Title (required)</span>
@@ -562,6 +617,8 @@ function TaskComposer({
 }
 
 function TaskComposerDialog({
+  message,
+  disabled = false,
   draft,
   onAdd,
   onCancel,
@@ -573,6 +630,8 @@ function TaskComposerDialog({
   onAdd: (input: TaskDraftFields) => Promise<void>;
   onCancel: () => void;
   onChange: (draft: TaskDraftFields) => void;
+  message?: string;
+  disabled?: boolean;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -646,7 +705,13 @@ function TaskComposerDialog({
             <X size={16} />
           </button>
         </div>
+        {message ? (
+          <p role="status" className="mb-4 text-ink-muted">
+            {message}
+          </p>
+        ) : null}
         <TaskComposer
+          disabled={disabled}
           draft={draft}
           saving={saving}
           titleInputRef={titleInputRef}
@@ -698,6 +763,8 @@ function TaskComposerDialog({
 }
 
 function ConfirmationDialog({
+  statusMessage,
+  confirmDisabled = false,
   cancelLabel,
   confirmLabel,
   description,
@@ -709,6 +776,8 @@ function ConfirmationDialog({
   onConfirm,
 }: {
   cancelLabel: string;
+  statusMessage?: string;
+  confirmDisabled?: boolean;
   confirmLabel: string;
   description: string;
   errorMessage: string | null;
@@ -761,6 +830,11 @@ function ConfirmationDialog({
         <p className="mt-2 text-sm leading-6 text-ink" id="confirmation-dialog-description">
           {description}
         </p>
+        {statusMessage ? (
+          <p className="mt-3 text-sm text-ink-muted" role="status">
+            {statusMessage}
+          </p>
+        ) : null}
         {errorMessage ? (
           <p className="mt-3 text-sm font-semibold text-danger" role="alert">
             {errorMessage}
@@ -778,7 +852,7 @@ function ConfirmationDialog({
           </button>
           <button
             className={buttonClass(true)}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
             type="button"
             onClick={onConfirm}
           >
@@ -880,9 +954,10 @@ function TaskList({
   }
 
   const rowActions: TaskRowActions | undefined = actions && {
+    disabled: actions.disabled,
+    onEdit: actions.onEdit,
     onDelete: actions.onDelete,
-    onMove: (id, state) => preserveRowFocus(() => actions.onMove(id, state)),
-    onUpdate: (id, fields) => preserveRowFocus(() => actions.onUpdate(id, fields)),
+    onMove: (id, state, revision) => preserveRowFocus(() => actions.onMove(id, state, revision)),
   };
 
   return (
@@ -909,7 +984,7 @@ function TaskList({
       {props.loadMore ? (
         <button
           className={cx(buttonClass(), "mt-4")}
-          disabled={props.loadMore.pending}
+          disabled={props.loadMore.pending || actions?.disabled}
           onClick={props.loadMore.run}
           type="button"
         >
@@ -942,6 +1017,205 @@ function TaskListSkeleton() {
   );
 }
 
+function TaskEditor({
+  task,
+  current,
+  message,
+  disabled,
+  onUpdate,
+  onClose,
+}: {
+  task: TaskListItem;
+  current?: TaskListItem | null;
+  message?: string;
+  disabled: boolean;
+  onUpdate: TaskActions["updateTask"];
+  onClose: () => void;
+}) {
+  const [base, setBase] = useState(task);
+  const [title, setTitle] = useState(task.title);
+  const [note, setNote] = useState(task.note ?? "");
+  const [dueDate, setDueDate] = useState(task.dueDate ?? "");
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [showTitleRequired, setShowTitleRequired] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const changed = current != null && current.revision !== base.revision;
+  const titleErrorId = "task-" + task.id + "-title-error";
+  const titleMissing = !title.trim();
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const opener = document.activeElement;
+    dialog?.showModal();
+    titleInputRef.current?.focus();
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else document.querySelector<HTMLElement>("h1")?.focus();
+    };
+  }, []);
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (disabled || saving || titleMissing || changed || !current) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await onUpdate(task.id, { title, note, dueDate }, base.revision);
+      onClose();
+    } catch (error) {
+      setActionError(taskActionError(error, "save"));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="task-editor-title"
+      className="m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-ink-strong/40 open:grid open:place-items-center"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onClose();
+      }}
+    >
+      <article
+        className="w-full max-w-xl max-h-full overflow-auto rounded-lg border border-rule bg-surface p-4 text-ink shadow-xl"
+        aria-busy={saving}
+      >
+        <h2 id="task-editor-title" className="mb-4 text-lg font-bold text-ink-strong">
+          Edit Task
+        </h2>
+        {message ? (
+          <p role="status" className="mb-4 text-ink-muted">
+            {message}
+          </p>
+        ) : null}
+        {current === null ? (
+          <p role="alert" className="mb-4 text-danger">
+            This Task was deleted in another session. Your draft is preserved below. Copy any text
+            you need before closing it.
+          </p>
+        ) : null}
+        {changed && current ? (
+          <section aria-label="Current Task" className="mb-4 rounded-md border border-rule p-3">
+            <p role="alert">
+              This Task changed in another session. Review the current values, then reconcile your
+              draft below.
+            </p>
+            <dl className="my-3 grid gap-2 break-words">
+              <div>
+                <dt className="font-bold">Title</dt>
+                <dd>{current.title}</dd>
+              </div>
+              <div>
+                <dt className="font-bold">Note</dt>
+                <dd className="whitespace-pre-wrap">{current.note || "No Note"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold">Due Date</dt>
+                <dd>{current.dueDate || "No Due Date"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold">Task State</dt>
+                <dd>{current.taskState}</dd>
+              </div>
+            </dl>
+            <button
+              className={buttonClass()}
+              disabled={disabled || saving}
+              type="button"
+              onClick={() => {
+                setBase(current);
+                setActionError(null);
+              }}
+            >
+              Keep draft and use current version
+            </button>
+          </section>
+        ) : null}
+        <form className="task-form" onSubmit={save}>
+          <fieldset className="task-form min-w-0" disabled={disabled || saving}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-ink-muted">Title (required)</span>
+                <input
+                  aria-describedby={showTitleRequired ? titleErrorId : undefined}
+                  aria-invalid={showTitleRequired}
+                  aria-label="Title"
+                  className={fieldClass}
+                  placeholder="Task Title (required)"
+                  ref={titleInputRef}
+                  required
+                  onInvalid={() => setShowTitleRequired(true)}
+                  value={title}
+                  onBlur={() => setShowTitleRequired(titleMissing)}
+                  onChange={(event) => {
+                    setShowTitleRequired(false);
+                    setTitle(event.target.value);
+                  }}
+                />
+                <span
+                  className="min-h-5 text-sm font-semibold text-danger"
+                  id={titleErrorId}
+                  role={showTitleRequired ? "alert" : undefined}
+                >
+                  {showTitleRequired ? "Title is required." : null}
+                </span>
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold text-ink-muted">Due Date</span>
+                <input
+                  className={fieldClass}
+                  aria-label="Due Date"
+                  type="date"
+                  value={dueDate}
+                  onChange={(event) => setDueDate(event.target.value)}
+                />
+                <span className="min-h-5" aria-hidden="true" />
+              </label>
+            </div>
+            <label className="grid gap-1.5">
+              <span className="text-xs font-bold text-ink-muted">Note</span>
+              <textarea
+                className={cx(fieldClass, "min-h-24 resize-y py-2")}
+                aria-label="Note"
+                placeholder="Add useful context, constraints, links, reminders, or the next small step for this Task."
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </label>
+            {actionError ? (
+              <p className="text-sm font-semibold text-danger" role="alert">
+                {actionError}
+              </p>
+            ) : null}
+          </fieldset>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              className={buttonClass(false)}
+              disabled={saving}
+              onClick={onClose}
+              type="button"
+            >
+              <X size={16} />
+              Cancel
+            </button>
+            <button
+              className={buttonClass(true)}
+              disabled={disabled || saving || changed || !current}
+              type="submit"
+            >
+              <Save size={16} />
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </form>
+      </article>
+    </dialog>
+  );
+}
+
 function TaskRow({
   task,
   today,
@@ -951,73 +1225,28 @@ function TaskRow({
   today: string;
   actions?: TaskRowActions;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(task.title);
-  const [note, setNote] = useState(task.note ?? "");
-  const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [showTitleRequired, setShowTitleRequired] = useState(false);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const editButtonRef = useRef<HTMLButtonElement>(null);
-  const wasEditing = useRef(false);
-
-  useLayoutEffect(() => {
-    if (editing) titleInputRef.current?.focus();
-    else if (wasEditing.current) editButtonRef.current?.focus();
-    wasEditing.current = editing;
-  }, [editing]);
   const pastDue = isPastDue(task, today);
   const dueToday = isDueToday(task, today);
-  const titleErrorId = `task-${task.id}-title-error`;
-  const titleMissing = !title.trim();
-
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (!actions || titleMissing || saving) {
-      setShowTitleRequired(titleMissing);
-      return;
-    }
+  const disabled = !actions || actions.disabled || saving;
+  async function move(state: TaskState) {
+    if (disabled) return;
     setSaving(true);
     setActionError(null);
     try {
-      await actions.onUpdate(task.id, { title, note, dueDate });
-      setEditing(false);
+      await actions!.onMove(task.id, state, task.revision);
     } catch (error) {
-      setActionError(taskActionError(error, "save"));
+      setActionError(
+        taskActionError(
+          error,
+          state === "Active" ? "restore" : state === "Completed" ? "complete" : "archive",
+        ),
+      );
     } finally {
       setSaving(false);
     }
   }
-
-  async function move(nextState: TaskState) {
-    if (!actions || saving || editing) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      await actions.onMove(task.id, nextState);
-    } catch (error) {
-      const action =
-        nextState === "Active" ? "restore" : nextState === "Completed" ? "complete" : "archive";
-      setActionError(taskActionError(error, action));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function resetDraft() {
-    setTitle(task.title);
-    setNote(task.note ?? "");
-    setDueDate(task.dueDate ?? "");
-    setShowTitleRequired(false);
-    setActionError(null);
-  }
-
-  function cancelEdit() {
-    resetDraft();
-    setEditing(false);
-  }
-
   return (
     <article
       aria-busy={saving}
@@ -1031,168 +1260,71 @@ function TaskRow({
             : "border-accent bg-accent text-surface hover:bg-accent-hover",
         )}
         aria-label={task.taskState === "Active" ? "Complete Task" : "Restore Task"}
-        disabled={!actions || saving || editing}
+        disabled={disabled}
         onClick={() => void move(task.taskState === "Active" ? "Completed" : "Active")}
-        title={task.taskState === "Active" ? "Complete Task" : "Restore Task"}
       >
         {task.taskState === "Active" ? null : <Check size={22} strokeWidth={2.5} />}
       </button>
-      <div className={cx("task-row__content", editing && "task-row__content--editing")}>
-        {editing ? (
-          <form className="task-form" onSubmit={save}>
-            <fieldset className="task-form min-w-0" disabled={!actions || saving}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-1.5">
-                  <span className="text-xs font-bold text-ink-muted">Title (required)</span>
-                  <input
-                    aria-describedby={showTitleRequired ? titleErrorId : undefined}
-                    aria-invalid={showTitleRequired}
-                    aria-label="Title"
-                    className={fieldClass}
-                    placeholder="Task Title (required)"
-                    ref={titleInputRef}
-                    required
-                    onInvalid={() => setShowTitleRequired(true)}
-                    value={title}
-                    onBlur={() => setShowTitleRequired(titleMissing)}
-                    onChange={(event) => {
-                      setShowTitleRequired(false);
-                      setTitle(event.target.value);
-                    }}
-                  />
-                  <span
-                    className="min-h-5 text-sm font-semibold text-danger"
-                    id={titleErrorId}
-                    role={showTitleRequired ? "alert" : undefined}
-                  >
-                    {showTitleRequired ? "Title is required." : null}
-                  </span>
-                </label>
-                <label className="grid gap-1.5">
-                  <span className="text-xs font-bold text-ink-muted">Due Date</span>
-                  <input
-                    className={fieldClass}
-                    aria-label="Due Date"
-                    type="date"
-                    value={dueDate}
-                    onChange={(event) => setDueDate(event.target.value)}
-                  />
-                  <span className="min-h-5" aria-hidden="true" />
-                </label>
-              </div>
-              <label className="grid gap-1.5">
-                <span className="text-xs font-bold text-ink-muted">Note</span>
-                <textarea
-                  className={cx(fieldClass, "min-h-24 resize-y py-2")}
-                  aria-label="Note"
-                  placeholder="Add useful context, constraints, links, reminders, or the next small step for this Task."
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-              </label>
-              {actionError ? (
-                <p className="text-sm font-semibold text-danger" role="alert">
-                  {actionError}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap justify-end gap-2">
-                <button className={buttonClass(false)} onClick={cancelEdit} type="button">
-                  <X size={16} />
-                  Cancel
-                </button>
-                <button className={buttonClass(true)} disabled={!actions || saving} type="submit">
-                  <Save size={16} />
-                  {saving ? "Saving…" : "Save"}
-                </button>
-              </div>
-            </fieldset>
-          </form>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="min-w-0 max-w-full text-balance font-semibold text-ink-strong [overflow-wrap:anywhere]">
-                {task.title}
-              </h3>
-              {pastDue ? (
-                <span className="rounded-full border border-danger-rule bg-danger-soft px-2 py-0.5 text-xs font-bold text-danger">
-                  Past Due
-                </span>
-              ) : null}
-              {dueToday ? (
-                <span className="rounded-full border border-accent bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-hover">
-                  Due Today
-                </span>
-              ) : null}
+      <div className="task-row__content">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="min-w-0 max-w-full text-balance font-semibold text-ink-strong [overflow-wrap:anywhere]">
+            {task.title}
+          </h3>
+          {pastDue ? (
+            <span className="rounded-full border border-danger-rule bg-danger-soft px-2 py-0.5 text-xs font-bold text-danger">
+              Past Due
+            </span>
+          ) : null}
+          {dueToday ? (
+            <span className="rounded-full border border-accent bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-hover">
+              Due Today
+            </span>
+          ) : null}
+        </div>
+        {task.note ? (
+          <p className="mt-1 max-w-prose break-words leading-snug text-ink-muted">{task.note}</p>
+        ) : null}
+        {task.dueDate ? (
+          <dl className="mt-2 flex flex-wrap gap-4">
+            <div>
+              <dt className="text-xs font-bold text-ink-muted">Due Date</dt>
+              <dd className="mt-0.5">{task.dueDate}</dd>
             </div>
-            {task.note ? (
-              <p className="mt-1 max-w-prose break-words leading-snug text-ink-muted">
-                {task.note}
-              </p>
-            ) : null}
-            {task.dueDate ? (
-              <dl className="mt-2 flex flex-wrap gap-4">
-                <div>
-                  <dt className="text-xs font-bold text-ink-muted">Due Date</dt>
-                  <dd className="mt-0.5">{task.dueDate}</dd>
-                </div>
-              </dl>
-            ) : null}
-            {actionError ? (
-              <p className="mt-3 text-sm font-semibold text-danger" role="alert">
-                {actionError}
-              </p>
-            ) : null}
-          </>
-        )}
+          </dl>
+        ) : null}
+        {actionError ? (
+          <p className="mt-3 text-sm font-semibold text-danger" role="alert">
+            {actionError}
+          </p>
+        ) : null}
       </div>
-      <div className={cx("task-row__actions", editing && "task-row__actions--hidden")}>
-        {editing ? null : (
-          <>
-            <button
-              aria-label="Edit Task"
-              ref={editButtonRef}
-              className={iconButton}
-              disabled={!actions || saving}
-              onClick={() => {
-                resetDraft();
-                setEditing(true);
-              }}
-              title="Edit Task"
-            >
-              <Edit3 size={16} />
-            </button>
-            {task.taskState === "Archived" ? (
-              <button
-                aria-label="Restore Task"
-                className={iconButton}
-                disabled={!actions || saving}
-                onClick={() => void move("Active")}
-                title="Restore Task"
-              >
-                <RotateCcw size={16} />
-              </button>
-            ) : (
-              <button
-                aria-label="Archive Task"
-                className={iconButton}
-                disabled={!actions || saving}
-                onClick={() => void move("Archived")}
-                title="Archive Task"
-              >
-                <Archive size={16} />
-              </button>
-            )}
-            <button
-              aria-label="Delete Task"
-              className={iconButton}
-              disabled={!actions || saving}
-              onClick={() => actions?.onDelete(task)}
-              title="Delete Task"
-            >
-              <Trash2 size={16} />
-            </button>
-          </>
-        )}
+      <div className="task-row__actions">
+        <button
+          aria-label="Edit Task"
+          title="Edit Task"
+          className={iconButton}
+          disabled={disabled}
+          onClick={() => actions?.onEdit(task)}
+        >
+          <Edit3 size={16} />
+        </button>
+        <button
+          aria-label={task.taskState === "Archived" ? "Restore Task" : "Archive Task"}
+          className={iconButton}
+          disabled={disabled}
+          onClick={() => void move(task.taskState === "Archived" ? "Active" : "Archived")}
+        >
+          {task.taskState === "Archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
+        </button>
+        <button
+          aria-label="Delete Task"
+          title="Delete Task"
+          className={iconButton}
+          disabled={disabled}
+          onClick={() => actions?.onDelete(task)}
+        >
+          <Trash2 size={16} />
+        </button>
       </div>
     </article>
   );

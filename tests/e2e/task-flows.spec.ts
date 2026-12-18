@@ -262,7 +262,7 @@ test("keeps failed edits in the editor with all entered fields", async ({ page }
   await expect(editor.getByLabel("Note")).toHaveValue("Changed note");
   await expect(editor.getByLabel("Due Date")).toHaveValue("2027-02-03");
   await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
-  await expect(editor.getByRole("button", { name: "Complete Task" })).toBeDisabled();
+  await expect(page.getByRole("dialog", { name: "Edit Task", exact: true })).toBeVisible();
   await page.unrouteAll({ behavior: "wait" });
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
