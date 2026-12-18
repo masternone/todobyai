@@ -26,6 +26,8 @@ export function ownerLabelForDuplicateCollection(
     : ownerEmail;
 }
 
+type DeletionPreview = { name: string; taskCount: number; version: string };
+
 export type CollectionControls = {
   choices: CollectionChoice[];
   ownerInfoError?: string;
@@ -36,5 +38,6 @@ export type CollectionControls = {
   removeMember: (id: string, memberId: string) => Promise<null>;
   transfer: (id: string, memberId: string) => Promise<null>;
   leave: (id: string) => Promise<null>;
-  deleteCollection: (id: string) => Promise<void>;
+  previewDeletion: (id: string) => Promise<DeletionPreview>;
+  deleteCollection: (id: string, confirmed: DeletionPreview) => Promise<null>;
 };

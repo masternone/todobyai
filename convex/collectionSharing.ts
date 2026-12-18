@@ -20,7 +20,12 @@ import {
   requireCollectionAccess,
   requireCollectionOwner,
 } from "./model/collectionAccess";
-import { ensurePrivateCollection, findUser, requireIdentity } from "./model/privateCollection";
+import {
+  ensurePrivateCollection,
+  findUser,
+  requireActiveIdentity,
+  requireIdentity,
+} from "./model/privateCollection";
 
 const addResult = v.union(v.literal("added"), v.literal("already-member"));
 const lookupError = "Could not check that email with Clerk. Try again later.";
@@ -82,6 +87,7 @@ export const grantMembership = internalMutation({
   handler: async (ctx, { collectionId, clerkUserId, email }) => {
     const identity = await requireIdentity(ctx);
     const collection = await requireShareableCollectionOwner(ctx, identity, collectionId);
+    await requireActiveIdentity(ctx, identity.issuer, clerkUserId);
     if (
       identity.subject === clerkUserId ||
       (await findMembership(ctx, collectionId, identity.issuer, clerkUserId))
@@ -161,6 +167,7 @@ export const transfer = mutation({
       subject: member.clerkUserId,
       tokenIdentifier: `${member.issuer}|${member.clerkUserId}`,
     };
+    await requireActiveIdentity(ctx, recipient.issuer, recipient.subject);
     await ensurePrivateCollection(ctx, recipient);
     const next = (await findUser(ctx, recipient))!;
     const owned = await ownedCollections(ctx, next._id);

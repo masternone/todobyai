@@ -32,6 +32,7 @@ import { useAppAuth } from "./auth";
 import { taskActionError } from "./taskActionError";
 import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
+import { ConfirmationDialog } from "./confirmationDialog";
 import { TaskPageHeader } from "./taskPageHeader";
 import { TaskCollectionMoveDialog } from "./taskCollectionMove";
 import { TaskSelect } from "./taskSelect";
@@ -910,108 +911,6 @@ function TaskComposerDialog({
             </div>
           </div>
         ) : null}
-      </div>
-    </dialog>
-  );
-}
-
-function ConfirmationDialog({
-  statusMessage,
-  confirmDisabled = false,
-  cancelLabel,
-  confirmLabel,
-  description,
-  errorMessage,
-  open,
-  pending,
-  title,
-  onCancel,
-  onConfirm,
-}: {
-  cancelLabel: string;
-  statusMessage?: string;
-  confirmDisabled?: boolean;
-  confirmLabel: string;
-  description: string;
-  errorMessage: string | null;
-  open: boolean;
-  pending: boolean;
-  title: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-
-    if (open && !dialog.open) {
-      dialog.showModal();
-      window.requestAnimationFrame(() => cancelButtonRef.current?.focus());
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  return (
-    <dialog
-      aria-labelledby="confirmation-dialog-title"
-      aria-describedby="confirmation-dialog-description"
-      className="m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-ink-strong/40 open:grid open:place-items-center"
-      ref={dialogRef}
-      onCancel={(event) => {
-        event.preventDefault();
-        onCancel();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onCancel();
-        }
-      }}
-    >
-      <div className="w-full max-w-md rounded-lg border border-rule bg-surface p-4 text-ink shadow-xl">
-        <h2
-          className="break-words text-lg font-bold text-ink-strong"
-          id="confirmation-dialog-title"
-        >
-          {title}
-        </h2>
-        <p className="mt-2 text-sm leading-6 text-ink" id="confirmation-dialog-description">
-          {description}
-        </p>
-        {statusMessage ? (
-          <p className="mt-3 text-sm text-ink-muted" role="status">
-            {statusMessage}
-          </p>
-        ) : null}
-        {errorMessage ? (
-          <p className="mt-3 text-sm font-semibold text-danger" role="alert">
-            {errorMessage}
-          </p>
-        ) : null}
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <button
-            className={buttonClass(false)}
-            disabled={pending}
-            ref={cancelButtonRef}
-            type="button"
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            className={buttonClass(true)}
-            disabled={pending || confirmDisabled}
-            type="button"
-            onClick={onConfirm}
-          >
-            {pending ? "Deleting…" : confirmLabel}
-          </button>
-        </div>
       </div>
     </dialog>
   );

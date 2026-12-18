@@ -6,7 +6,12 @@ import {
   ownedCollections,
   requireCollectionOwner,
 } from "./model/collectionAccess";
-import { ensurePrivateCollection, findUser, requireIdentity } from "./model/privateCollection";
+import {
+  deletedIdentity,
+  ensurePrivateCollection,
+  findUser,
+  requireIdentity,
+} from "./model/privateCollection";
 
 const collectionResult = v.object({
   id: v.id("collections"),
@@ -33,14 +38,20 @@ export const list = query({
     const identity = await requireIdentity(ctx);
     const { collections, userId } = await accessibleCollections(ctx, identity);
     return Promise.all(
-      collections.map(async (collection) => ({
-        id: collection._id,
-        name: collection.name,
-        kind: collection.kind,
-        ownerId: collection.ownerUserId,
-        ownerEmail: (await ctx.db.get("users", collection.ownerUserId))?.email ?? null,
-        isOwner: collection.ownerUserId === userId,
-      })),
+      collections.map(async (collection) => {
+        const owner = await ctx.db.get("users", collection.ownerUserId);
+        const isOwner = collection.ownerUserId === userId;
+        const unavailable =
+          !owner || (!isOwner && (await deletedIdentity(ctx, identity.issuer, owner.clerkUserId)));
+        return {
+          id: collection._id,
+          name: collection.name,
+          kind: collection.kind,
+          ownerId: collection.ownerUserId,
+          ownerEmail: unavailable ? null : (owner.email ?? null),
+          isOwner,
+        };
+      }),
     );
   },
 });
@@ -95,15 +106,12 @@ export const syncOwner = action({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const identity = await requireIdentity(ctx);
+    const subject: string = await ctx.runQuery(internal.identityLifecycle.currentSubject, {});
     const secret = env.CLERK_SECRET_KEY;
     if (!secret) throw new ConvexError("Owner information is unavailable. Try again later.");
-    const response = await fetch(
-      `https://api.clerk.com/v1/users/${encodeURIComponent(identity.subject)}`,
-      {
-        headers: { Authorization: `Bearer ${secret}` },
-      },
-    );
+    const response = await fetch(`https://api.clerk.com/v1/users/${encodeURIComponent(subject)}`, {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
     if (!response.ok) throw new ConvexError("Owner information is unavailable. Try again later.");
     const profile = (await response.json()) as {
       id: string;
@@ -114,7 +122,7 @@ export const syncOwner = action({
         verification: { status: string } | null;
       }>;
     };
-    if (profile.id !== identity.subject)
+    if (profile.id !== subject)
       throw new ConvexError("Owner information is unavailable. Try again later.");
     const email =
       profile.email_addresses.find((address) => address.id === profile.primary_email_address_id) ??

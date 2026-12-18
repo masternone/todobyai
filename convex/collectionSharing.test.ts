@@ -1,6 +1,7 @@
 // @vitest-environment edge-runtime
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
+import { Webhook } from "standardwebhooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -35,6 +36,150 @@ beforeEach(() => vi.stubEnv("CLERK_SECRET_KEY", "sk_test_fixture"));
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe("Clerk identity deletion", () => {
+  const secret = `whsec_${btoa("test-endpoint-secret")}`;
+  const endpoint = "/clerk/webhook";
+
+  beforeEach(() => {
+    vi.stubEnv("CLERK_JWT_ISSUER_DOMAIN", "https://clerk.test");
+    vi.stubEnv("CLERK_WEBHOOK_SIGNING_SECRET", secret);
+  });
+
+  function delivery(id: string, type = "user.deleted", key = secret) {
+    const body = JSON.stringify({ type, data: { id } });
+    const now = new Date();
+    return {
+      method: "POST",
+      body,
+      headers: {
+        "svix-id": "msg_fixture",
+        "svix-timestamp": String(Math.floor(now.getTime() / 1000)),
+        "svix-signature": new Webhook(key).sign("msg_fixture", now, body),
+      },
+    };
+  }
+
+  it("rejects missing, mismatched or tampered signatures and ignores other events", async () => {
+    const { backend, alice } = await setup();
+    const signed = delivery("alice");
+    for (const invalid of [
+      { ...signed, headers: {} },
+      delivery("alice", "user.deleted", `whsec_${btoa("other-endpoint")}`),
+      { ...signed, body: signed.body + " " },
+      delivery(""),
+    ])
+      expect((await backend.fetch(endpoint, invalid)).status).toBe(400);
+    expect((await backend.fetch(endpoint, delivery("alice", "user.updated"))).status).toBe(204);
+    vi.stubEnv("CLERK_WEBHOOK_SIGNING_SECRET", undefined);
+    expect((await backend.fetch(endpoint, signed)).status).toBe(503);
+    expect(await alice.query(api.collections.list, {})).toHaveLength(2);
+    expect(await backend.run((ctx) => ctx.db.query("deletedIdentities").first())).toBeNull();
+  });
+
+  it("records repeat deliveries once even before provisioning and blocks transfer to a deleted Member", async () => {
+    const { backend, alice, bob, collectionId, issuer } = await setup();
+    await alice.mutation(internal.collectionSharing.grantMembership, {
+      collectionId,
+      clerkUserId: "bob",
+      email: bobEmail,
+    });
+    const memberId = (
+      await alice.query(api.collectionSharing.listMembers, { collectionId, ...pagination })
+    ).page[0].id;
+    const signed = delivery("bob");
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect((await backend.fetch(endpoint, signed)).status).toBe(204);
+    await expect(bob.mutation(api.privateTasks.provision, {})).rejects.toThrow(
+      "no longer available",
+    );
+    await expect(bob.query(api.privateTasks.list, pagination)).rejects.toThrow(
+      "no longer available",
+    );
+    await expect(
+      alice.mutation(api.collectionSharing.transfer, { collectionId, memberId }),
+    ).rejects.toThrow("no longer available");
+    await backend.run(async (ctx) => {
+      expect(await ctx.db.query("deletedIdentities").collect()).toMatchObject([
+        { issuer, clerkUserId: "bob" },
+      ]);
+      expect(await ctx.db.query("users").collect()).toHaveLength(1);
+      expect(await ctx.db.query("collections").collect()).toHaveLength(2);
+    });
+  });
+
+  it("retains all Tasks and ownership while only surviving Members can work on shared Tasks", async () => {
+    const { backend, alice, bob, collectionId, issuer } = await setup();
+    const email = "alice@example.test";
+    await alice.mutation(internal.collections.saveOwnerEmail, { email });
+    await alice.mutation(internal.collectionSharing.grantMembership, {
+      collectionId,
+      clerkUserId: "bob",
+      email: bobEmail,
+    });
+    const solo = await alice.mutation(api.collections.create, { name: "Solo" });
+    const owned = await alice.query(api.collections.list, {});
+    const personal = owned.find((collection) => collection.kind === "private")!.id;
+    const taskId = await alice.mutation(api.privateTasks.create, { collectionId, title: "Shared" });
+    for (const id of [personal, solo])
+      await alice.mutation(api.privateTasks.create, { collectionId: id, title: "Hidden" });
+    const confirmed = await alice.action(api.collectionSharing.previewDeletion, { collectionId });
+    const snapshot = () =>
+      backend.run(async (ctx) => ({
+        collections: await ctx.db.query("collections").collect(),
+        tasks: await ctx.db.query("tasks").collect(),
+      }));
+    const before = await snapshot();
+    expect(before.tasks).toHaveLength(3);
+    expect((await bob.query(api.collections.list, {}))[0].ownerEmail).toBe(email);
+    expect((await backend.fetch(endpoint, delivery("alice"))).status).toBe(204);
+    expect(await snapshot()).toEqual(before);
+    expect(await bob.query(api.collections.list, {})).toMatchObject([
+      { id: collectionId, isOwner: false, ownerEmail: null },
+    ]);
+    expect((await bob.query(api.privateTasks.list, pagination)).page).toMatchObject([
+      { id: taskId },
+    ]);
+    const replacement = backend.withIdentity({ issuer, subject: "replacement", email });
+    expect((await replacement.query(api.privateTasks.list, pagination)).page).toEqual([]);
+    for (const id of [personal, solo])
+      await expect(
+        bob.mutation(api.privateTasks.create, { collectionId: id, title: "Denied" }),
+      ).rejects.toThrow("access denied");
+    const memberId = (
+      await bob.query(api.collectionSharing.listMembers, { collectionId, ...pagination })
+    ).page[0].id;
+    for (const actor of [alice, bob]) {
+      const reason = actor === alice ? "no longer available" : "Only the Owner";
+      await expect(
+        actor.mutation(api.collections.rename, { collectionId, name: "New" }),
+      ).rejects.toThrow(reason);
+      await expect(
+        actor.mutation(api.collectionSharing.transfer, { collectionId, memberId }),
+      ).rejects.toThrow(reason);
+      await expect(
+        actor.mutation(api.collectionSharing.removeMember, { collectionId, memberId }),
+      ).rejects.toThrow(reason);
+      await expect(
+        actor.mutation(api.collectionSharing.deleteCollection, { collectionId, confirmed }),
+      ).rejects.toThrow(reason);
+    }
+    await expect(alice.action(api.collections.syncOwner, {})).rejects.toThrow(
+      "no longer available",
+    );
+    await expect(
+      alice.mutation(api.privateTasks.remove, { taskId, expectedRevision: 0 }),
+    ).rejects.toThrow("no longer available");
+    await bob.mutation(api.privateTasks.edit, {
+      taskId,
+      expectedRevision: 0,
+      fields: { title: "Pears" },
+    });
+    expect((await bob.query(api.privateTasks.list, pagination)).page).toMatchObject([
+      { title: "Pears" },
+    ]);
+  });
 });
 
 describe("Collection sharing", () => {
