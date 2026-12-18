@@ -10,6 +10,12 @@ Use a Node.js version supported by `package.json`, such as Node 24, and install 
 npm run dev
 ```
 
+## Convex setup
+
+The confirmed Collections design will migrate Task storage and realtime updates to Convex while retaining Clerk sign-in. The app still uses libSQL until that migration is implemented.
+
+See [Convex setup](docs/setup/convex.md) for account and project setup, the values needed by the app and Convex, development and production configuration, and integration checks. [`.env.example`](.scratch/collections/.env.example) contains placeholders; merge them into your existing `.env.local` without replacing real values.
+
 ## Run with Tailscale
 
 Install [Tailscale](https://tailscale.com/download) on the host computer and each device that needs access. Sign in on the host computer at least once. Enable MagicDNS and [Tailscale Serve](https://tailscale.com/kb/1312/serve) for your Tailscale network when prompted during setup.
