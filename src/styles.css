@@ -38,7 +38,7 @@ textarea::placeholder {
   box-shadow: 0 0 0 4px var(--color-accent-soft);
 }
 
-.task-sort-select {
+.task-list-select {
   inline-size: 100%;
   min-inline-size: 0;
 }
@@ -89,7 +89,7 @@ textarea::placeholder {
 }
 
 @media (min-width: 640px) {
-  .task-sort-select {
+  .task-list-select {
     inline-size: 13.5rem;
     max-inline-size: 100%;
   }

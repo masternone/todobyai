@@ -610,6 +610,94 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await createTask(bobPage, "Buy pears together", "", "", `Family food (${aliceEmail})`);
     await expect(taskRow(otherSession, "Buy pears together")).toBeVisible();
 
+    const collectionFilter = bobPage.getByRole("combobox", { name: "Collection Filter" });
+    const taskSort = bobPage.getByRole("combobox", { name: "Task Sort" });
+    await expect(collectionFilter.locator("option:checked")).toHaveText("All Collections");
+    await expect(collectionFilter).toHaveCSS("appearance", "base-select");
+    const ownerChoice = collectionFilter.locator("option").filter({
+      hasText: `Family food (${aliceEmail})`,
+    });
+    const memberChoice = collectionFilter.locator("option").filter({
+      hasText: `Family food (${bobEmail})`,
+    });
+    await expect(ownerChoice).toHaveCount(1);
+    await expect(memberChoice).toHaveCount(1);
+    const ownerCollectionId = (await ownerChoice.getAttribute("value"))!;
+    const memberCollectionId = (await memberChoice.getAttribute("value"))!;
+    expect(ownerCollectionId).not.toBe(memberCollectionId);
+    await collectionFilter.focus();
+    await bobPage.keyboard.press("Space");
+    await expect
+      .poll(() => collectionFilter.evaluate((select) => select.matches(":open")))
+      .toBe(true);
+    await bobPage.keyboard.press("ArrowDown");
+    await bobPage.keyboard.press("Enter");
+    await expect(collectionFilter).not.toHaveValue("");
+    await expect(collectionFilter).toBeFocused();
+    await bobPage.keyboard.press("Tab");
+    await expect(taskSort).toBeFocused();
+    await collectionFilter.selectOption(ownerCollectionId);
+    await taskSort.selectOption("By Collection");
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await expect(otherSession.getByLabel("Collection Filter")).toHaveValue("");
+    await expect(otherSession.getByLabel("Task Sort")).toHaveValue("Newest");
+    for (const width of [390, 768, 1280]) {
+      await bobPage.setViewportSize({ width, height: 844 });
+      expect(await bobPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      expect((await collectionFilter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await bobPage.getByRole("button", { name: "Due Today", exact: true }).click();
+    await expect(bobPage.getByText("No active tasks match this filter.")).toBeVisible();
+    await createTask(bobPage, "Pantry check", "", today, `Family food (${aliceEmail})`);
+    await expect(taskRow(bobPage, "Pantry check")).toBeVisible();
+    await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
+    await bobPage.getByLabel("Show completed").check();
+    await taskRow(bobPage, "Pantry check").getByRole("button", { name: "Complete Task" }).click();
+    const bobCompleted = bobPage.locator("section").filter({
+      has: bobPage.getByRole("heading", { name: "Completed", exact: true }),
+    });
+    await expect(bobCompleted.getByRole("heading", { name: "Pantry check" })).toBeVisible();
+    await collectionFilter.selectOption(memberCollectionId);
+    await expect(bobCompleted.getByText("No completed tasks match this filter.")).toBeVisible();
+    await collectionFilter.selectOption(ownerCollectionId);
+
+    await bobPage.getByRole("button", { name: "Add Task" }).click();
+    const filteredComposer = bobPage.getByRole("dialog", { name: "Add Task" });
+    await expect(
+      filteredComposer.getByLabel("Collection (required)").locator("option:checked"),
+    ).toHaveText("Private");
+    await filteredComposer.getByRole("textbox", { name: "Title" }).fill("Private shopping note");
+    await filteredComposer.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(filteredComposer).toBeHidden();
+    await expect(
+      bobPage.getByRole("status").filter({ hasText: "Created Task in Private." }),
+    ).toContainText("It’s outside the current Collection Filter.");
+    await expect(collectionFilter).toHaveValue(ownerCollectionId);
+    await expect(taskRow(bobPage, "Private shopping note")).toHaveCount(0);
+
+    await otherSession.getByRole("link", { name: "Manage Collections" }).click();
+    for (const [oldName, newName] of [
+      ["Family food", "Weekly food"],
+      ["Weekly food", "Family food"],
+    ]) {
+      await otherSession.getByRole("button", { name: `Rename ${oldName}`, exact: true }).click();
+      await otherSession
+        .getByRole("textbox", { name: `New name for ${oldName} (required)` })
+        .fill(newName);
+      await otherSession.getByRole("button", { name: "Save name", exact: true }).click();
+      await expect(collectionFilter.locator("option:checked")).toContainText(newName);
+      await expect(collectionFilter).toHaveValue(ownerCollectionId);
+      await expect(bobCompleted.getByRole("heading", { name: "Pantry check" })).toBeVisible();
+    }
+    await otherSession.getByRole("link", { name: "Tasks", exact: true }).click();
+    await collectionFilter.selectOption("");
+    await bobPage.getByRole("button", { name: "All", exact: true }).click();
+    await expect(taskRow(bobPage, "Private shopping note")).toBeVisible();
+    await bobPage.getByLabel("Show completed").uncheck();
+    await taskSort.selectOption("Newest");
+
     const moveTitle = "Pick up oranges";
     await createTask(bobPage, moveTitle, "For the weekend");
     const moveRow = taskRow(bobPage, moveTitle);
@@ -712,10 +800,19 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await otherSession.getByRole("link", { name: "Archive" }).click();
     await bobPage.getByRole("link", { name: "Archive" }).click();
     await expect(taskRow(otherSession, sharedTitle)).toBeVisible();
+    await expect(collectionFilter).toHaveValue("");
+    await expect(bobPage.getByRole("button", { name: "Due Today", exact: true })).toHaveCount(0);
+    await collectionFilter.selectOption(memberCollectionId);
+    await expect(bobPage.getByText("No archived tasks in this Collection.")).toBeVisible();
+    await collectionFilter.selectOption(ownerCollectionId);
+    await taskSort.selectOption("By Collection");
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Move to Collection" }).click();
     await moveDestination.selectOption({ label: "Private" });
     await confirmMove.click();
     await expect(moveDialog).toBeHidden();
+    await expect(collectionFilter).toHaveValue(ownerCollectionId);
+    await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
+    await collectionFilter.selectOption({ label: "Private" });
     await expect(taskRow(bobPage, sharedTitle).locator("summary")).toContainText("Private");
     await expect(taskRow(otherSession, sharedTitle)).toHaveCount(0);
     await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Delete Task" }).click();

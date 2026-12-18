@@ -8,6 +8,7 @@ export type TaskDraftFields = {
   collectionId?: string;
 };
 export type TaskViewName = "Tasks" | "Archive";
+export type TaskViewSort = TaskSort | "By Collection";
 
 export function defaultTaskSort(view: TaskViewName): TaskSort {
   return view === "Archive" ? "Recently Modified" : "Newest";
