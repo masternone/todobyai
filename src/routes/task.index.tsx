@@ -1,14 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { TaskSurface } from "../taskSurface";
-import { loadTaskView } from "../client/taskClient";
+import { loadTaskViewRoute, TaskViewRoute } from "../taskViewRoute";
 
 export const Route = createFileRoute("/task/")({
-  loader: () => loadTaskView({ data: "Tasks" }),
+  loader: () => loadTaskViewRoute("Tasks"),
   gcTime: 0,
   staleTime: 0,
   component: TasksRoute,
 });
 
 function TasksRoute() {
-  return <TaskSurface initialTasks={Route.useLoaderData()} view="Tasks" />;
+  return <TaskViewRoute data={Route.useLoaderData()} view="Tasks" />;
 }

@@ -12,7 +12,7 @@ npm run dev
 
 ## Convex setup
 
-The confirmed Collections design will migrate Task storage and realtime updates to Convex while retaining Clerk sign-in. The app still uses libSQL until that migration is implemented.
+The app uses libSQL by default. Set `VITE_TODO_BY_AI_TASK_BACKEND=convex` to use Tasks and Archive with live updates against a configured Convex development deployment.
 
 See [Convex setup](docs/setup/convex.md) for account and project setup, the values needed by the app and Convex, development and production configuration, and integration checks. [`.env.example`](.scratch/collections/.env.example) contains placeholders; merge them into your existing `.env.local` without replacing real values.
 

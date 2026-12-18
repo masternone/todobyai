@@ -1,0 +1,47 @@
+import type { UserIdentity } from "convex/server";
+import { ConvexError } from "convex/values";
+import type { Id } from "../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+
+export async function requireIdentity(ctx: QueryCtx | MutationCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new ConvexError("Sign in to access Tasks.");
+  return identity;
+}
+
+function findUser(ctx: QueryCtx, identity: UserIdentity) {
+  return ctx.db
+    .query("users")
+    .withIndex("by_tokenIdentifier", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
+    .unique();
+}
+
+function findPrivateCollectionForUser(ctx: QueryCtx, userId: Id<"users">) {
+  return ctx.db
+    .query("collections")
+    .withIndex("by_ownerUserId_and_kind", (q) => q.eq("ownerUserId", userId).eq("kind", "private"))
+    .unique();
+}
+
+export async function findPrivateCollection(ctx: QueryCtx, identity: UserIdentity) {
+  const user = await findUser(ctx, identity);
+  return user ? findPrivateCollectionForUser(ctx, user._id) : null;
+}
+
+export async function ensurePrivateCollection(ctx: MutationCtx, identity: UserIdentity) {
+  // The indexed reads and inserts are one transaction. A concurrent insert
+  // into either index range causes Convex to retry against the new records.
+  const user = await findUser(ctx, identity);
+  const userId =
+    user?._id ??
+    (await ctx.db.insert("users", {
+      tokenIdentifier: identity.tokenIdentifier,
+      clerkUserId: identity.subject,
+    }));
+
+  const collection = await findPrivateCollectionForUser(ctx, userId);
+  return (
+    collection?._id ??
+    ctx.db.insert("collections", { ownerUserId: userId, kind: "private", name: "Private" })
+  );
+}

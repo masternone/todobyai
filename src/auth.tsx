@@ -1,6 +1,7 @@
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import React, { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { AuthContext, type AuthContextValue } from "./authContext";
+import { taskBackend } from "./taskBackend";
 
 const ClerkAuthProvider = lazy(() =>
   import("./clerkAuth").then((module) => ({ default: module.ClerkAuthProvider })),
@@ -11,10 +12,11 @@ const ClerkAuthActionButton = lazy(() =>
 const testUserStorageKey = "todo-by-ai-test-user";
 const defaultTestUserId = "test-user";
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
-const authMode = import.meta.env.VITE_TODO_BY_AI_AUTH_MODE;
+const useTestAuth =
+  taskBackend === "libsql" && import.meta.env.VITE_TODO_BY_AI_AUTH_MODE === "test";
 
 export function AuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
-  if (authMode === "test") {
+  if (useTestAuth) {
     return <TestAuthProvider>{children}</TestAuthProvider>;
   }
 
@@ -77,7 +79,7 @@ export function AuthActionButton({
 }: AuthActionButtonProps) {
   const auth = useAppAuth();
 
-  if (authMode !== "test" && clerkPublishableKey) {
+  if (!useTestAuth && clerkPublishableKey) {
     return (
       <ClerkAuthActionButton className={className} intent={intent} redirectTo={redirectTo}>
         {children}
@@ -175,7 +177,7 @@ function SignInRequired({ returnTo }: Readonly<{ returnTo: string }>) {
         <h1 className="text-4xl font-bold tracking-normal text-ink-strong">
           Sign in to Todo by AI
         </h1>
-        {authMode !== "test" && !clerkPublishableKey ? (
+        {!useTestAuth && !clerkPublishableKey ? (
           <p className="max-w-2xl text-danger">
             Authentication is not configured. Add VITE_CLERK_PUBLISHABLE_KEY to run protected Task
             routes locally.

@@ -2,6 +2,11 @@ import React from "react";
 import type { MainViewTasks, Task, TaskFilter, TaskSort, TaskState } from "./domain/task";
 
 export type TaskDraftFields = { title: string; note: string; dueDate: string };
+export type TaskViewName = "Tasks" | "Archive";
+
+export function defaultTaskSort(view: TaskViewName): TaskSort {
+  return view === "Archive" ? "Recently Modified" : "Newest";
+}
 
 export type TaskViewSnapshot = {
   ownerUserId: string;
@@ -9,17 +14,20 @@ export type TaskViewSnapshot = {
   archivedTasks: Task[];
 };
 
-export type TaskAppContext = {
+export type TaskActions = {
   addTask: (input: TaskDraftFields) => Promise<void>;
+  updateTask: (taskId: string, fields: TaskDraftFields) => Promise<void>;
+  moveTask: (taskId: string, taskState: TaskState) => Promise<void>;
+  deleteTask: (taskId: string) => Promise<void>;
+};
+
+export type TaskAppContext = TaskActions & {
   listArchivedTasks: (input: { sort: TaskSort }) => Promise<Task[]>;
   listMainViewTasks: (input: {
     filter: TaskFilter;
     sort: TaskSort;
     today: string;
   }) => Promise<MainViewTasks>;
-  updateTask: (taskId: string, fields: TaskDraftFields) => Promise<void>;
-  moveTask: (taskId: string, taskState: TaskState) => Promise<void>;
-  deleteTask: (taskId: string) => Promise<void>;
   today: string;
 };
 
@@ -28,7 +36,7 @@ export const TaskAppStateContext = React.createContext<TaskAppContext | null>(nu
 export function useTaskAppState(): TaskAppContext {
   const context = React.useContext(TaskAppStateContext);
   if (!context) {
-    throw new Error("Task app state is only available inside TaskAppShell.");
+    throw new Error("Task app state is only available inside LibSqlTaskAppState.");
   }
   return context;
 }
