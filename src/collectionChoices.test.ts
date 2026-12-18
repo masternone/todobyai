@@ -29,5 +29,13 @@ describe("Collection choices", () => {
     expect(collectionLabel(second, choices)).toBe("Groceries (bob@example.test)");
     expect(collectionLabel(privateCollection, choices)).toBe("Private");
     expect(collectionLabel({ ...second, ownerEmail: null }, choices)).toBe("Groceries (bob)");
+    const sameEmail = { ...second, ownerEmail: first.ownerEmail };
+    const updated = [first, sameEmail, privateCollection];
+    expect(collectionLabel(first, updated)).toBe("Groceries (alice)");
+    expect(collectionLabel(sameEmail, updated)).toBe("Groceries (bob)");
+    expect(collectionLabel(first, [first])).toBe("Groceries");
+    expect(collectionLabel({ ...second, name: "Private" }, choices)).toBe(
+      "Private (bob@example.test)",
+    );
   });
 });

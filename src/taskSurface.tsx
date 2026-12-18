@@ -280,7 +280,7 @@ export function TaskView({
           onCreated={composer.created}
         />
       ) : null}
-      <fieldset disabled={displayControlsDisabled} className="min-w-0">
+      <fieldset disabled={displayControlsDisabled} className="min-w-0 [container-type:inline-size]">
         <TaskSurfaceControls
           controls={controls}
           collections={collections}
@@ -479,7 +479,7 @@ function TaskSurfaceControls({
   if (controls.view === "Archive") {
     return (
       <section
-        className="my-4 mb-7 grid gap-3 sm:flex sm:items-end sm:justify-end"
+        className="my-4 mb-7 grid gap-3 sm:flex sm:flex-wrap sm:items-end sm:justify-end"
         aria-label="Archive controls"
       >
         {selects}
@@ -697,7 +697,6 @@ function TaskComposerDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const keepEditingButtonRef = useRef<HTMLButtonElement>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [saving, setSaving] = useState(false);
   const hasDraftContent = Boolean(draft.title.trim() || draft.note.trim() || draft.dueDate);
@@ -727,12 +726,6 @@ function TaskComposerDialog({
       }
     };
   }, []);
-
-  useLayoutEffect(() => {
-    if (confirmingDiscard) {
-      keepEditingButtonRef.current?.focus();
-    }
-  }, [confirmingDiscard]);
 
   return (
     <dialog
@@ -782,42 +775,20 @@ function TaskComposerDialog({
           onCreated={onCreated}
           onSavingChange={setSaving}
         />
-        {confirmingDiscard ? (
-          <div
-            aria-labelledby="discard-draft-title"
-            aria-describedby="discard-draft-description"
-            className="mt-4 rounded-md border border-danger-rule bg-danger-soft p-3"
-            role="alertdialog"
-          >
-            <h3 className="font-bold text-ink-strong" id="discard-draft-title">
-              Discard unsaved draft?
-            </h3>
-            <p className="mt-1 text-sm text-ink" id="discard-draft-description">
-              The title, note, and due date you entered will be lost.
-            </p>
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              <button
-                className={buttonClass(false)}
-                ref={keepEditingButtonRef}
-                type="button"
-                onClick={() => {
-                  setConfirmingDiscard(false);
-                  window.requestAnimationFrame(() => titleInputRef.current?.focus());
-                }}
-              >
-                Keep Editing
-              </button>
-              <button
-                className={buttonClass(true)}
-                disabled={saving}
-                type="button"
-                onClick={onCancel}
-              >
-                Discard Draft
-              </button>
-            </div>
-          </div>
-        ) : null}
+        <ConfirmationDialog
+          open={confirmingDiscard}
+          title="Discard unsaved draft?"
+          description="The title, note, and due date you entered will be lost."
+          cancelLabel="Keep Editing"
+          confirmLabel="Discard Draft"
+          pending={saving}
+          errorMessage={null}
+          onCancel={() => {
+            setConfirmingDiscard(false);
+            window.requestAnimationFrame(() => titleInputRef.current?.focus());
+          }}
+          onConfirm={onCancel}
+        />
       </div>
     </dialog>
   );
@@ -957,7 +928,11 @@ function TaskList({
   };
 
   return (
-    <section aria-busy={props.isLoading} className="mt-6" ref={sectionRef}>
+    <section
+      aria-busy={props.isLoading}
+      className="mt-6 [container-type:inline-size]"
+      ref={sectionRef}
+    >
       <div className="flex items-center justify-between border-b border-rule pb-2">
         <h2 className="focus-ring text-lg font-bold text-ink-strong" ref={headingRef} tabIndex={-1}>
           {props.title}
@@ -1266,10 +1241,11 @@ function TaskRow({
         disabled={disabled}
         onClick={() => void move(task.taskState === "Active" ? "Completed" : "Active")}
       >
-        {task.taskState === "Active" ? null : <Check size={22} strokeWidth={2.5} />}
+        {task.taskState === "Completed" && <Check size={22} strokeWidth={2.5} />}
+        {task.taskState === "Archived" && <RotateCcw size={16} />}
       </button>
       <div className="task-row__content">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center gap-2">
           <h3 className="min-w-0 max-w-full text-balance font-semibold text-ink-strong [overflow-wrap:anywhere]">
             {task.title}
           </h3>
@@ -1325,14 +1301,17 @@ function TaskRow({
             <ArrowRightLeft aria-hidden="true" size={16} />
           </button>
         ) : null}
-        <button
-          aria-label={task.taskState === "Archived" ? "Restore Task" : "Archive Task"}
-          className={iconButton}
-          disabled={disabled}
-          onClick={() => void move(task.taskState === "Archived" ? "Active" : "Archived")}
-        >
-          {task.taskState === "Archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
-        </button>
+        {task.taskState !== "Archived" && (
+          <button
+            aria-label="Archive Task"
+            title="Archive Task"
+            className={iconButton}
+            disabled={disabled}
+            onClick={() => void move("Archived")}
+          >
+            <Archive size={16} />
+          </button>
+        )}
         <button
           aria-label="Delete Task"
           title="Delete Task"
@@ -1364,35 +1343,38 @@ function CollectionBadge({ collection }: { collection: CollectionChoice }) {
   }, [active]);
 
   function reset() {
+    if (details.current) details.current.open = false;
     setActive(false);
     setDismissed(false);
   }
   return (
     <details
       ref={details}
-      className="collection-badge relative max-w-full text-xs"
-      data-owner-dismissed={dismissed ? "" : undefined}
-      onPointerEnter={() => setActive(true)}
+      className="collection-badge max-w-full text-xs"
+      data-owner-visible={active && !dismissed ? "" : undefined}
       onFocus={() => setActive(true)}
       onPointerLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) reset();
       }}
       onBlur={(event) => {
-        if (
-          !event.currentTarget.contains(event.relatedTarget) &&
-          !event.currentTarget.matches(":hover")
-        )
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (event.currentTarget.matches(":hover")) {
+          event.currentTarget.open = false;
+          setDismissed(true);
+        } else {
           reset();
+        }
       }}
     >
       <summary
-        className="focus-ring min-h-11 cursor-pointer list-none content-center rounded-full border border-rule px-2 font-semibold text-ink-muted"
-        onClick={() => setDismissed(false)}
+        className="focus-ring min-h-11 w-fit max-w-full cursor-pointer list-none content-center rounded-full border border-rule px-2 font-semibold text-ink-muted"
+        onPointerEnter={() => setActive(true)}
+        onClick={() => setDismissed(Boolean(details.current?.open))}
       >
         <span className="break-words">{collection.name}</span>
         <span className="sr-only">, show Collection Owner</span>
       </summary>
-      <span className="collection-badge__owner absolute left-0 top-full z-10 w-max max-w-64 break-words rounded-md border border-rule bg-surface p-3 text-sm text-ink">
+      <span className="collection-badge__owner block w-fit max-w-full wrap-anywhere rounded-md border border-rule bg-surface p-3 text-sm text-ink">
         Owner: {collection.ownerEmail ?? "Email unavailable"}
       </span>
     </details>

@@ -144,7 +144,7 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await destination.focus();
     await alicePage.keyboard.press("Tab");
     await expect(collectionComposer.getByRole("textbox", { name: "Title" })).toBeFocused();
-    const groceriesTask = "Apples for the family";
+    const groceriesTask = "Buy a dozen apples and two bags of potatoes for the weekend";
     await collectionComposer.getByRole("textbox", { name: "Title" }).fill(groceriesTask);
     await alicePage.screenshot({ path: "/tmp/todobyai-collections-qa/composer-desktop.png" });
     await collectionComposer.getByRole("button", { name: "Create", exact: true }).click();
@@ -155,6 +155,13 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     const ownerInfo = taskRow(alicePage, groceriesTask).getByText(/^Owner: todo-e2e-/);
     await badge.hover();
     await expect(ownerInfo).toBeVisible();
+    const ownerBox = await ownerInfo.boundingBox();
+    if (!ownerBox) throw new Error("Missing Collection Owner details");
+    await alicePage.mouse.move(ownerBox.x + ownerBox.width / 2, ownerBox.y + ownerBox.height / 2, {
+      steps: 40,
+    });
+    await expect(ownerInfo).toBeVisible();
+    await badge.hover();
     await alicePage.keyboard.press("Escape");
     await expect(ownerInfo).toBeHidden();
     // Dismissal persists until both hover and focus leave the badge.
@@ -170,7 +177,11 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await expect(badge).toBeFocused();
     await alicePage.keyboard.press("Enter");
     await expect(ownerInfo).toBeVisible();
-    await alicePage.keyboard.press("Enter");
+    await alicePage.keyboard.press("Tab");
+    await expect(ownerInfo).toBeHidden();
+    await expect(
+      taskRow(alicePage, groceriesTask).getByRole("button", { name: "Edit Task" }),
+    ).toBeFocused();
     // Keep the other session's composer open while renaming to check its live choices.
     await otherSession.getByRole("button", { name: "Add Task" }).click();
     const otherComposer = otherSession.getByRole("dialog", { name: "Add Task" });
@@ -217,8 +228,12 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     );
     await tasksLink.click();
     await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
+    await alicePage.setViewportSize({ width: 320, height: 844 });
     await taskRow(alicePage, groceriesTask).locator("summary").tap();
     await expect(taskRow(alicePage, groceriesTask).getByText(/^Owner: todo-e2e-/)).toBeVisible();
+    expect(
+      await alicePage.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
     await alicePage.setViewportSize({ width: 1280, height: 800 });
     await taskRow(alicePage, groceriesTask).getByRole("button", { name: "Archive Task" }).click();
     await alicePage.getByRole("link", { name: "Archive", exact: true }).click();
@@ -302,7 +317,6 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     await otherSession.getByRole("link", { name: "Archive", exact: true }).click();
     await taskRow(otherSession, "My unsaved title")
       .getByRole("button", { name: "Restore Task" })
-      .first()
       .click();
     await expect(draftDialog.getByRole("region", { name: "Current Task" })).toContainText("Active");
     await otherSession.getByRole("link", { name: "Tasks", exact: true }).click();
@@ -418,10 +432,7 @@ test("runs Private and shared Task workflows across Clerk users and sessions", a
     ]);
     expect(await aliceArchive.text()).toContain(`>${edited}</h3>`);
     expect(await bobArchive.text()).not.toContain(edited);
-    await taskRow(otherSession, edited)
-      .getByRole("button", { name: "Restore Task" })
-      .first()
-      .click();
+    await taskRow(otherSession, edited).getByRole("button", { name: "Restore Task" }).click();
     await expect(
       taskRow(alicePage, edited).getByRole("button", { name: "Complete Task" }),
     ).toBeVisible();

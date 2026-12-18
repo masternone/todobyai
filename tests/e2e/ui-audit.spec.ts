@@ -161,13 +161,24 @@ test("audit: composer restores focus after cancel, Escape, close, discard, and c
     await expect(opener).toBeFocused();
   }
   await opener.click();
-  await dialog.getByRole("textbox", { name: "Title", exact: true }).fill("Keep my draft");
+  const title = dialog.getByRole("textbox", { name: "Title", exact: true });
+  const discard = page.getByRole("dialog", { name: "Discard unsaved draft?" });
+  const keep = discard.getByRole("button", { name: "Keep Editing" });
+  await title.fill("Keep my draft");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: "Keep Editing" })).toBeFocused();
-  await dialog.getByRole("button", { name: "Keep Editing" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Title", exact: true })).toBeFocused();
+  await expect(keep).toBeFocused();
+  await expect(page.locator("dialog:modal")).toHaveCount(2);
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator("dialog:modal form :focus")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await dialog.getByRole("button", { name: "Discard Draft" }).click();
+  await expect(discard).toBeHidden();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("Keep my draft");
+  await page.keyboard.press("Escape");
+  await keep.click();
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Escape");
+  await discard.getByRole("button", { name: "Discard Draft" }).click();
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
   await createTask(page, "Focus after creation");
@@ -195,6 +206,16 @@ test("audit: long titles reflow in active, completed, archived, and delete views
     }
   }
   await expectReflow();
+  const largeText = await page.addStyleTag({ content: "html { font-size: 200% }" });
+  for (const width of [640, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+  }
+  await largeText.evaluate((style) => {
+    style.parentNode?.removeChild(style);
+  });
   await row.getByRole("button", { name: "Complete Task", exact: true }).click();
   await page.getByLabel("Show completed").check();
   await expect(row).toBeVisible();
