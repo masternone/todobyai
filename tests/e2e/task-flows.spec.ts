@@ -305,7 +305,7 @@ async function archiveTask(page: Page, title: string) {
 
 async function restoreTask(page: Page, title: string, options: { leavesCurrentView: boolean }) {
   await expect(taskRow(page, title)).toBeVisible();
-  await taskRow(page, title).getByRole("button", { name: "Restore Task" }).first().click();
+  await taskRow(page, title).getByRole("button", { name: "Restore Task" }).click();
   if (options.leavesCurrentView) {
     await expect(taskRow(page, title)).toBeHidden();
   }
