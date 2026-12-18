@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-The User confirmed the shared understanding on 2026-12-02. This document describes intended behavior; implementation has not started.
+The User confirmed the Collection design on 2026-12-02. The numbered issues track implementation progress.
 
 ## Purpose
 
@@ -31,7 +31,9 @@ Support a family sharing a grocery list through a Collection of ordinary Tasks. 
 
 ## Collection management and naming
 
-- Add a Manage Collections button immediately to the left of the Tasks button.
+- Manage Collections has its own signed-in route at `/collections`. Its link sits immediately before Tasks and uses the same active navigation state as Tasks and Archive.
+- Use the Tasks layout as the model. Put creation controls above a list with one bordered row per Collection. Load and display a Collection's roster in a modal after the User selects Members on its row. The modal also contains the Owner's Add Member form.
+- Show in-app toasts for confirmed Collection creation, renaming, and Member additions. Use an informational toast if the User is already a Member. Show these membership toasts above the dialog and keep validation and action errors inline.
 - Management includes creating Collections, renaming owned non-Private Collections, viewing membership, adding and removing Members, leaving, transferring ownership, and deleting owned non-Private Collections.
 - Names must be nonempty. Only the Owner can rename a Collection.
 - Reserve Private for the automatically provided Private Collection. An Owner cannot own multiple Collections with the same name; preserve that invariant during creation, renaming, and ownership transfer.

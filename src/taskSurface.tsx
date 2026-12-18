@@ -1,6 +1,5 @@
 import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Archive, Check, Edit3, Inbox, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Archive, Check, Edit3, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
 import {
   type MainViewTasks,
   isDueToday,
@@ -20,13 +19,9 @@ import {
 } from "./taskAppState";
 import { useAppAuth } from "./auth";
 import { taskActionError } from "./taskActionError";
-import { CollectionManagement } from "./collectionManagement";
-import {
-  collectionLabel,
-  type CollectionChoice,
-  type CollectionControls,
-} from "./collectionChoices";
+import { collectionLabel, type CollectionChoice } from "./collectionChoices";
 import { buttonClass, cx, fieldClass, iconButton } from "./taskControls";
+import { TaskPageHeader } from "./taskPageHeader";
 
 export type TaskListItem = Omit<Task, "ownerUserId"> & {
   revision?: number;
@@ -104,7 +99,7 @@ export function TaskView({
   onEditTaskChange,
 }: {
   controls: TaskViewControls;
-  collections?: CollectionControls;
+  collections?: CollectionChoice[];
   changesDisabled?: boolean;
   actionNotice?: string;
   connectionMessage?: string;
@@ -118,7 +113,6 @@ export function TaskView({
   today: string;
 }) {
   const composer = useTaskComposer();
-  const [managingCollections, setManagingCollections] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskListItem | null>(null);
   function closeEditor() {
     setEditingTask(null);
@@ -158,18 +152,7 @@ export function TaskView({
 
   return (
     <>
-      <TaskSurfaceHeader
-        title={view}
-        headingRef={headingRef}
-        management={
-          collections
-            ? { open: managingCollections, toggle: () => setManagingCollections((value) => !value) }
-            : undefined
-        }
-      />
-      {managingCollections && collections ? (
-        <CollectionManagement controls={collections} disabled={changesDisabled} />
-      ) : null}
+      <TaskPageHeader title={view} headingRef={headingRef} />
       {actionNotice ? (
         <p className="my-4 text-danger" role="alert">
           {actionNotice}
@@ -199,7 +182,7 @@ export function TaskView({
       ) : null}
       {composer.open && actions ? (
         <TaskComposerDialog
-          collections={collections?.choices}
+          collections={collections}
           message={connectionMessage}
           disabled={changesDisabled}
           draft={composer.draft}
@@ -415,54 +398,6 @@ function TaskReadError({
         Refresh Tasks
       </button>
     </div>
-  );
-}
-
-function TaskSurfaceHeader({
-  title,
-  headingRef,
-  management,
-}: {
-  management?: { open: boolean; toggle: () => void };
-  title: string;
-  headingRef: React.RefObject<HTMLHeadingElement | null>;
-}) {
-  const pathname = useLocation({ select: (location) => location.pathname });
-
-  return (
-    <header className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div>
-        <p className="mb-1 text-xs font-bold text-ink-muted">Todo by AI</p>
-        <h1
-          className="focus-ring text-3xl font-bold leading-tight tracking-normal text-ink-strong"
-          ref={headingRef}
-          tabIndex={-1}
-        >
-          {title}
-        </h1>
-      </div>
-      <nav className="flex flex-wrap items-center gap-2" aria-label="Task views">
-        {management ? (
-          <button
-            className={buttonClass(management.open)}
-            aria-expanded={management.open}
-            aria-controls="collection-management"
-            onClick={management.toggle}
-            type="button"
-          >
-            Manage Collections
-          </button>
-        ) : null}
-        <Link className={buttonClass(pathname === "/task")} to="/task">
-          <Inbox size={16} />
-          Tasks
-        </Link>
-        <Link className={buttonClass(pathname === "/task/archive")} to="/task/archive">
-          <Archive size={16} />
-          Archive
-        </Link>
-      </nav>
-    </header>
   );
 }
 

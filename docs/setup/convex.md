@@ -90,7 +90,9 @@ VITE_TODO_BY_AI_TASK_BACKEND=convex npm run dev
 
 Sign in through Clerk and open `/task`. Add a Task, then check that it appears in another session signed in as the same User. To use the existing workflow, start the app with the flag unset or set to `libsql`.
 
-Manage Collections opens the management panel from Tasks or Archive. Users can create and rename owned Collections. Names are trimmed, must contain 1 to 100 characters, and must be unique for their Owner. Private is reserved without regard to case. A User can own up to 100 Collections, including Private. Sharing and membership management are added by subsequent issues.
+Manage Collections is available at `/collections` and in the navigation beside Tasks and Archive. Users can create and rename owned Collections. Names are trimmed, must contain 1 to 100 characters, and must be unique for their Owner. Private is reserved without regard to case. A User can own up to 100 Collections, including Private.
+
+Select Members on a shared Collection's row to open its membership dialog. The Owner can add an existing User by entering their complete verified Clerk email. Access starts immediately and follows the recipient's Clerk User ID if their email changes. Members can perform the same Task actions and receive live updates to the Collection's Tasks.
 
 Task creation requires one Collection and defaults to Private. Task lists merge indexed streams across accessible Collections with `convex-helpers/server/stream`, preserving pagination, sorting, and Task revision checks. Collection renames update choices and badges through a separate live query without modifying Tasks.
 
@@ -118,11 +120,11 @@ The command supplies the selected deployment URL to the frontend build. The web 
 
 ## Conditional values and URL distinctions
 
-| Value                          | When it is needed                                                                                              | Location                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app       | Local app environment if a consumer is added       |
-| `CLERK_SECRET_KEY` in Convex   | Required for the authenticated Owner email lookup; also available for subsequent exact-email membership lookup | Secret in the selected Convex deployment           |
-| `CLERK_WEBHOOK_SIGNING_SECRET` | When a Clerk webhook receiver is implemented, including deleted-Owner handling                                 | Secret on whichever backend receives that endpoint |
+| Value                          | When it is needed                                                                                        | Location                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `VITE_CONVEX_SITE_URL`         | CLI-generated HTTP-action base URL, such as `https://your-deployment.convex.site`; optional for this app | Local app environment if a consumer is added       |
+| `CLERK_SECRET_KEY` in Convex   | Required for Owner email and verified Member email lookups                                               | Secret in the selected Convex deployment           |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | When a Clerk webhook receiver is implemented, including deleted-Owner handling                           | Secret on whichever backend receives that endpoint |
 
 `VITE_CONVEX_URL` points to `.convex.cloud` for client queries, mutations, and subscriptions. `.convex.site` hosts HTTP actions and is not interchangeable with it. Copy the actual URLs from the dashboard or CLI. Convex supplies backend `CONVEX_CLOUD_URL` and `CONVEX_SITE_URL` system values itself. Source: [HTTP actions](https://docs.convex.dev/functions/http-actions).
 
@@ -134,14 +136,14 @@ The existing `TODO_BY_AI_DB_URL` remains relevant while libSQL is in use and for
 
 Run `npm run typecheck`, `npx tsc -p convex`, `npm test`, and `npm run build`. The default `npm run test:e2e` covers the libSQL workflow.
 
-To run the Private Task browser test, use a disposable checkout with a local Convex deployment and set its Clerk issuer to match the development keys in the app's `.env.local`. Point the test at the local client API URL.
+To run the Convex Task browser test, use a disposable checkout with a local Convex deployment. Set its Clerk issuer and secret to match the development keys in the app's `.env.local`, then point the test at the local client API URL.
 
 ```sh
 TODO_BY_AI_E2E_TASK_BACKEND=convex VITE_CONVEX_URL=http://127.0.0.1:3210 npm run test:e2e
 ```
 
-The test creates and removes temporary Clerk development Users. Its Task data is stored in the disposable local deployment. It exercises the Task and Archive controls, live updates across two sessions, private SSR responses, and sign-out and sign-in as a different User.
+The test creates and removes temporary Clerk development Users. It stores Task data in the disposable local deployment and covers Tasks and Archive, private server-rendered responses, and live Task updates across sessions and shared Collection Members.
 
-The Convex path rejects stale Task revisions, preserves edit drafts during remote changes, and disables changes while disconnected. The later Collections and cutover issues cover shared access and migration checks. Compare migrated Task counts and fields before switching authoritative writes away from libSQL.
+The Convex path rejects stale Task revisions, preserves edit drafts during remote changes, and disables changes while disconnected. Compare migrated Task counts and fields before switching authoritative writes away from libSQL.
 
 See the [confirmed acceptance criteria](../../.scratch/collections/PRD.md#acceptance-criteria) and [current Convex limits](https://docs.convex.dev/production/state/limits).

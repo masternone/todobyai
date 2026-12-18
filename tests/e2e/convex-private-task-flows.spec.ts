@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { clerkClient } from "@clerk/tanstack-react-start/server";
+import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import {
   expect,
   test,
@@ -8,9 +9,11 @@ import {
   type WebSocketRoute,
 } from "@playwright/test";
 import { loadEnv } from "vite";
+import { api } from "../../convex/_generated/api";
 
 type ClerkBrowser = {
   loaded?: boolean;
+  session: { getToken(): Promise<string | null> };
   client: {
     signIn: {
       create(args: { strategy: "ticket"; ticket: string }): Promise<{
@@ -22,7 +25,7 @@ type ClerkBrowser = {
   setActive(args: { session: string }): Promise<void>;
 };
 
-test("runs the Private Task workflow across sessions and isolates users and SSR", async ({
+test("runs Private and shared Task workflows across Clerk users and sessions", async ({
   browser,
   baseURL,
 }) => {
@@ -96,9 +99,17 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     await expect(page.getByRole("button", { name: "Add Task" })).toBeEnabled({ timeout: 15_000 });
   }
 
-  async function createTask(page: Page, title: string, note = "", dueDate = "") {
+  async function createTask(
+    page: Page,
+    title: string,
+    note = "",
+    dueDate = "",
+    collection?: string,
+  ) {
     await page.getByRole("button", { name: "Add Task" }).click();
     const composer = page.getByRole("dialog", { name: "Add Task" });
+    if (collection)
+      await composer.getByLabel("Collection (required)").selectOption({ label: collection });
     await composer.getByRole("textbox", { name: "Title" }).fill(title);
     if (note) await composer.getByRole("textbox", { name: "Note" }).fill(note);
     if (dueDate) await composer.getByLabel("Due Date").fill(dueDate);
@@ -125,8 +136,10 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     await bobPage
       .context()
       .addCookies([{ name: "todo-by-ai-test-user", value: alice, url: baseURL! }]);
-    await bobPage.reload();
+    await bobPage.goto("/collections");
     await expect(bobPage.getByRole("heading", { name: "Sign in to Todo by AI" })).toBeVisible();
+    await expect(bobPage.getByRole("heading", { name: "Manage Collections" })).toHaveCount(0);
+    await bobPage.goto("/task");
     await Promise.all([
       signIn(alicePage, alice),
       signIn(otherSession, alice),
@@ -134,22 +147,52 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     ]);
 
     // Collection management is directly before Tasks in keyboard and visual order.
-    const manage = alicePage.getByRole("button", { name: "Manage Collections", exact: true });
+    const manage = alicePage.getByRole("link", { name: "Manage Collections", exact: true });
+    const tasksLink = alicePage.getByRole("link", { name: "Tasks", exact: true });
     await manage.focus();
     await alicePage.keyboard.press("Tab");
-    await expect(alicePage.getByRole("link", { name: "Tasks", exact: true })).toBeFocused();
-    await manage.click();
+    await expect(tasksLink).toBeFocused();
+    await manage.press("Enter");
+    await expect(alicePage).toHaveURL(/\/collections$/);
+    await expect(
+      alicePage.getByRole("heading", { name: "Manage Collections", level: 1 }),
+    ).toBeFocused();
+    await expect(alicePage.locator('nav a[aria-current="page"]')).toHaveText("Manage Collections");
+    await expect(alicePage.getByRole("button", { name: "Add Task" })).toHaveCount(0);
+    await alicePage.goBack();
+    await expect(alicePage).toHaveURL(/\/task$/);
+    await expect(tasksLink).toHaveAttribute("aria-current", "page");
+    await alicePage.goForward();
+    await expect(alicePage).toHaveURL(/\/collections$/);
+    await alicePage.reload();
+    await expect(alicePage).toHaveTitle("Manage Collections | Todo by AI");
     const management = alicePage.getByRole("region", { name: "Manage Collections" });
-    await expect(management.getByRole("heading", { name: "Manage Collections" })).toBeFocused();
-    await expect(management.getByText("Protected Private Collection")).toBeVisible();
-    await management.getByRole("textbox", { name: "Collection name (required)" }).fill("Groceries");
-    await management.getByRole("button", { name: "Create Collection", exact: true }).click();
-    await expect(management.getByRole("heading", { name: "Groceries", exact: true })).toBeVisible();
-    await management.getByRole("textbox", { name: "Collection name (required)" }).fill("Groceries");
-    await management.getByRole("button", { name: "Create Collection", exact: true }).click();
+    const collectionControls = management.getByRole("form", { name: "Collection controls" });
+    const collectionRows = management.getByRole("list", { name: "Collections", exact: true });
+    const privateRow = collectionRows.getByRole("listitem").filter({ hasText: "Only you" });
+    await expect(privateRow.getByRole("heading", { name: "Private", exact: true })).toBeVisible();
+    await expect(privateRow.getByRole("button")).toHaveCount(0);
+    await collectionControls
+      .getByRole("textbox", { name: "Collection name (required)" })
+      .fill("Groceries");
+    await collectionControls.getByRole("button", { name: "Create Collection" }).click();
+    const createdToast = management.getByRole("status").filter({ hasText: 'Created "Groceries".' });
+    await expect(createdToast).toBeVisible();
+    await expect(collectionControls.getByText('Created "Groceries".')).toHaveCount(0);
+    await management.getByRole("button", { name: "Dismiss notification" }).press("Enter");
+    await expect(createdToast).toHaveCount(0);
+    await expect(collectionRows.getByRole("listitem")).toHaveCount(2);
+    await expect(
+      collectionRows.getByRole("heading", { name: "Groceries", exact: true }),
+    ).toBeVisible();
+    await collectionControls
+      .getByRole("textbox", { name: "Collection name (required)" })
+      .fill("Groceries");
+    await collectionControls.getByRole("button", { name: "Create Collection" }).click();
     await expect(management.getByRole("alert")).toHaveText(
       "You already own a Collection with this name.",
     );
+    await tasksLink.click();
     await alicePage.getByRole("button", { name: "Add Task" }).click();
     const collectionComposer = alicePage.getByRole("dialog", { name: "Add Task" });
     const destination = collectionComposer.getByRole("combobox", { name: "Collection (required)" });
@@ -189,12 +232,16 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     // Keep the other session's composer open while renaming to check its live choices.
     await otherSession.getByRole("button", { name: "Add Task" }).click();
     const otherComposer = otherSession.getByRole("dialog", { name: "Add Task" });
+    await manage.click();
     await management.getByRole("button", { name: "Rename Groceries", exact: true }).press("Enter");
     await management
       .getByRole("textbox", { name: "New name for Groceries (required)" })
       .fill("Family food");
     await management.getByRole("button", { name: "Save name", exact: true }).click();
-    await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
+    const renamedToast = management
+      .getByRole("status")
+      .filter({ hasText: 'Renamed to "Family food".' });
+    await expect(renamedToast).toBeVisible();
     await expect(
       otherComposer
         .getByRole("combobox", { name: "Collection (required)" })
@@ -213,6 +260,7 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     await expect(
       management.getByRole("button", { name: "Rename Family food", exact: true }),
     ).toBeFocused();
+    await expect(renamedToast).toHaveCount(0, { timeout: 8000 });
     await alicePage.screenshot({
       path: "/tmp/todobyai-collections-qa/management-desktop.png",
       fullPage: true,
@@ -225,10 +273,11 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     expect(await alicePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    await tasksLink.click();
+    await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
     await taskRow(alicePage, groceriesTask).locator("summary").tap();
     await expect(taskRow(alicePage, groceriesTask).getByText(/^Owner: todo-e2e-/)).toBeVisible();
     await alicePage.setViewportSize({ width: 1280, height: 800 });
-    await manage.click();
     await taskRow(alicePage, groceriesTask).getByRole("button", { name: "Archive Task" }).click();
     await alicePage.getByRole("link", { name: "Archive", exact: true }).click();
     await expect(taskRow(alicePage, groceriesTask).locator("summary")).toContainText("Family food");
@@ -452,6 +501,127 @@ test("runs the Private Task workflow across sessions and isolates users and SSR"
     await signIn(alicePage, bob);
     await expect(alicePage.getByText("No active tasks match this filter.")).toBeVisible();
     await expect(taskRow(alicePage, undated)).toHaveCount(0);
+
+    const aliceEmail = (await clerk.users.getUser(alice)).emailAddresses[0].emailAddress;
+    const bobEmail = (await clerk.users.getUser(bob)).emailAddresses[0].emailAddress;
+    const sharedTitle = "Plan the weekly groceries";
+    await createTask(otherSession, sharedTitle, "", "", "Family food");
+    await expect(taskRow(bobPage, sharedTitle)).toHaveCount(0);
+    const tokenFor = (page: Page) =>
+      page.evaluate(() => (window as { Clerk?: ClerkBrowser }).Clerk!.session.getToken());
+    const ownerClient = new ConvexHttpClient(backendUrl.origin, {
+      auth: (await tokenFor(otherSession))!,
+    });
+    const { page: activeTasks } = await ownerClient.query(api.privateTasks.list, {
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    const sharedTask = activeTasks.find((task) => task.title === sharedTitle)!;
+    const bobClient = new ConvexClient(backendUrl.origin, { expectAuth: true });
+    try {
+      bobClient.setAuth(() => tokenFor(bobPage));
+      expect(await bobClient.query(api.collections.list, {})).toEqual([
+        expect.objectContaining({ name: "Private" }),
+      ]);
+      const denial = await new Promise<Error>((resolve, reject) => {
+        bobClient.onUpdate(
+          api.privateTasks.get,
+          { taskId: sharedTask.id },
+          () => reject(new Error("An uninvited User received a Task update.")),
+          resolve,
+        );
+      });
+      expect(denial.message).toContain("access denied");
+    } finally {
+      await bobClient.close();
+    }
+
+    await otherSession.getByRole("link", { name: "Manage Collections" }).click();
+    const ownerManagement = otherSession.getByRole("region", { name: "Manage Collections" });
+    const openMembers = ownerManagement.getByRole("button", { name: "Members of Family food" });
+    const membersDialog = otherSession.getByRole("dialog", { name: "Members of Family food" });
+    await expect(openMembers).toBeVisible();
+    await expect(membersDialog).toHaveCount(0);
+    await openMembers.press("Enter");
+    await expect(
+      membersDialog.getByRole("heading", { name: "Members of Family food" }),
+    ).toBeFocused();
+    await expect(membersDialog.getByText("No other Members yet.")).toBeVisible();
+    const emailInput = membersDialog.getByRole("textbox", { name: "Member email (required)" });
+    await emailInput.fill(`unknown-${randomUUID()}@example.com`);
+    await emailInput.press("Enter");
+    await expect(membersDialog.getByRole("alert")).toContainText("register and verify this email");
+    await emailInput.fill(bobEmail.toUpperCase());
+    await emailInput.press("Enter");
+    const memberAdded = membersDialog.getByRole("status").filter({ hasText: "Member added." });
+    await expect(memberAdded).toBeInViewport();
+    await expect(membersDialog.locator("form").getByText("Member added.")).toHaveCount(0);
+    await expect(membersDialog.getByRole("list", { name: "Additional Members" })).toHaveText(
+      bobEmail,
+    );
+    await emailInput.fill(bobEmail);
+    await emailInput.press("Enter");
+    const alreadyMember = membersDialog
+      .getByRole("status")
+      .filter({ hasText: "This User is already a Member." });
+    await expect(alreadyMember).toBeInViewport();
+    await expect(membersDialog.getByText(bobEmail, { exact: true })).toHaveCount(1);
+    await otherSession.screenshot({ path: "/tmp/todobyai-collections-qa/members-desktop.png" });
+    await otherSession.setViewportSize({ width: 390, height: 844 });
+    await expect(alreadyMember).toBeInViewport();
+    await otherSession.screenshot({ path: "/tmp/todobyai-collections-qa/members-mobile.png" });
+    expect(
+      await otherSession.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    ).toBe(true);
+    await membersDialog.getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(alreadyMember).toHaveCount(0);
+    await expect(membersDialog).toBeVisible();
+    await otherSession.keyboard.press("Escape");
+    await expect(membersDialog).toHaveCount(0);
+    await expect(openMembers).toBeFocused();
+    await expect(ownerManagement.getByText(bobEmail, { exact: true })).toHaveCount(0);
+
+    await expect(taskRow(bobPage, sharedTitle)).toBeVisible();
+    await expect(taskRow(alicePage, sharedTitle)).toBeVisible();
+    await taskRow(bobPage, sharedTitle).locator("summary").hover();
+    await expect(taskRow(bobPage, sharedTitle).getByText(`Owner: ${aliceEmail}`)).toBeVisible();
+    await bobPage.getByRole("link", { name: "Manage Collections" }).click();
+    const memberManagement = bobPage.getByRole("region", { name: "Manage Collections" });
+    await expect(memberManagement.getByRole("heading", { name: "Family food" })).toBeVisible();
+    const bobOpener = memberManagement.getByRole("button", { name: "Members of Family food" });
+    await bobOpener.click();
+    const readOnlyMembers = bobPage.getByRole("dialog", { name: "Members of Family food" });
+    await expect(readOnlyMembers.getByText(bobEmail, { exact: true })).toBeVisible();
+    await expect(readOnlyMembers.getByRole("button", { name: "Add Member" })).toHaveCount(0);
+    await readOnlyMembers.getByRole("button", { name: "Close Members" }).click();
+    await expect(readOnlyMembers).toHaveCount(0);
+    await expect(bobOpener).toBeFocused();
+    await expect(memberManagement.getByRole("button", { name: "Rename Family food" })).toHaveCount(
+      0,
+    );
+    await memberManagement
+      .getByRole("textbox", { name: "Collection name (required)" })
+      .fill("Family food");
+    await memberManagement.getByRole("button", { name: "Create Collection" }).click();
+    await expect(
+      memberManagement.getByRole("heading", { name: "Family food", exact: true }),
+    ).toHaveCount(2);
+    await bobPage.getByRole("link", { name: "Tasks", exact: true }).click();
+    await otherSession.getByRole("link", { name: "Tasks", exact: true }).click();
+    await createTask(bobPage, "Buy pears together", "", "", `Family food (${aliceEmail})`);
+    await expect(taskRow(otherSession, "Buy pears together")).toBeVisible();
+
+    await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Edit Task" }).click();
+    const sharedEditor = bobPage.getByRole("dialog", { name: "Edit Task" });
+    await sharedEditor.getByRole("textbox", { name: "Note" }).fill("Check the pantry first");
+    await sharedEditor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(taskRow(otherSession, sharedTitle)).toContainText("Check the pantry first");
+    await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Archive Task" }).click();
+    await otherSession.getByRole("link", { name: "Archive" }).click();
+    await bobPage.getByRole("link", { name: "Archive" }).click();
+    await expect(taskRow(otherSession, sharedTitle)).toBeVisible();
+    await taskRow(bobPage, sharedTitle).getByRole("button", { name: "Delete Task" }).click();
+    await deleteDialog(bobPage).getByRole("button", { name: "Delete Task" }).click();
+    await expect(taskRow(otherSession, sharedTitle)).toHaveCount(0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
     await Promise.all(users.map((userId) => clerk.users.deleteUser(userId)));

@@ -1,7 +1,11 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, mutation, query } from "./_generated/server";
-import { accessibleCollections, requireCollectionAccess } from "./model/collectionAccess";
+import {
+  accessibleCollections,
+  ownedCollections,
+  requireCollectionOwner,
+} from "./model/collectionAccess";
 import { ensurePrivateCollection, findUser, requireIdentity } from "./model/privateCollection";
 
 const collectionResult = v.object({
@@ -27,7 +31,7 @@ export const list = query({
   returns: v.array(collectionResult),
   handler: async (ctx) => {
     const identity = await requireIdentity(ctx);
-    const collections = await accessibleCollections(ctx, identity);
+    const { collections, userId } = await accessibleCollections(ctx, identity);
     return Promise.all(
       collections.map(async (collection) => ({
         id: collection._id,
@@ -35,7 +39,7 @@ export const list = query({
         kind: collection.kind,
         ownerId: collection.ownerUserId,
         ownerEmail: (await ctx.db.get("users", collection.ownerUserId))?.email ?? null,
-        isOwner: true,
+        isOwner: collection.ownerUserId === userId,
       })),
     );
   },
@@ -54,7 +58,7 @@ export const create = mutation({
       .withIndex("by_ownerUserId_and_name", (q) => q.eq("ownerUserId", user._id).eq("name", name))
       .unique();
     if (duplicate) throw new ConvexError("You already own a Collection with this name.");
-    const owned = await accessibleCollections(ctx, identity);
+    const owned = await ownedCollections(ctx, user._id);
     if (owned.length >= 100)
       throw new ConvexError("You can own up to 100 Collections, including Private.");
     return ctx.db.insert("collections", { name, kind: "shared", ownerUserId: user._id });
@@ -65,7 +69,7 @@ export const rename = mutation({
   args: { collectionId: v.id("collections"), name: v.string() },
   returns: v.null(),
   handler: async (ctx, { collectionId, name: input }) => {
-    const collection = await requireCollectionAccess(ctx, await requireIdentity(ctx), collectionId);
+    const collection = await requireCollectionOwner(ctx, await requireIdentity(ctx), collectionId);
     if (collection.kind === "private") throw new ConvexError("Private cannot be renamed.");
     const name = collectionName(input);
     const duplicate = await ctx.db

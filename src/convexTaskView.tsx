@@ -1,17 +1,6 @@
 import { useAuth } from "@clerk/tanstack-react-start";
-import {
-  ConvexReactClient,
-  useConvex,
-  useAction,
-  useConvexAuth,
-  useConvexConnectionState,
-  useMutation,
-  usePaginatedQuery,
-  useQuery,
-} from "convex/react";
-import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { ConvexError } from "convex/values";
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import {
@@ -21,7 +10,13 @@ import {
   type PrivateTaskSnapshot,
 } from "./client/convexTaskClient";
 import { taskActionError } from "./taskActionError";
-import { getConvexTaskUrl } from "./taskBackend";
+import {
+  ConvexReadBoundary,
+  ConvexSessionClient,
+  isTaskAccessError,
+  useCollectionOwnerInfo,
+  useConvexTaskConnection,
+} from "./convexSession";
 import { defaultTaskSort, type TaskActions, type TaskViewName } from "./taskAppState";
 import { useLocalDay } from "./localDay";
 import {
@@ -67,7 +62,7 @@ function ConvexTaskSession({
   const retry = () => setAttempt((current) => current + 1);
 
   return (
-    <TaskReadBoundary
+    <ConvexReadBoundary
       key={attempt}
       fallback={(accessDenied) => (
         <TaskView
@@ -89,30 +84,7 @@ function ConvexTaskSession({
           onRetry={retry}
         />
       </ConvexSessionClient>
-    </TaskReadBoundary>
-  );
-}
-
-function ConvexSessionClient({ children }: { children: ReactNode }) {
-  // A session gets its own WebSocket and query cache. Switching identities
-  // unmounts this provider before the next session can subscribe.
-  const [client] = useState(() => new ConvexReactClient(getConvexTaskUrl(), { expectAuth: true }));
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      // Let the auth provider unsubscribe first and allow React to replay the effect.
-      queueMicrotask(() => {
-        if (!mounted.current) void client.close();
-      });
-    };
-  }, [client]);
-
-  return (
-    <ConvexProviderWithClerk client={client} useAuth={useAuth}>
-      {children}
-    </ConvexProviderWithClerk>
+    </ConvexReadBoundary>
   );
 }
 
@@ -126,24 +98,11 @@ function LivePrivateTasks({
   onRetry: () => void;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
-  const client = useConvex();
-  const connection = useConvexConnectionState();
-  const [online, setOnline] = useState(true);
+  const { client, connection, connected } = useConvexTaskConnection();
   const [commandError, setCommandError] = useState<string | undefined>();
   const [denied, setDenied] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const refresh = connection.connectionCount;
-  const connected = online && connection.isWebSocketConnected;
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
   const editedTask = useQuery(
     api.privateTasks.get,
     isAuthenticated && !denied && editingTaskId
@@ -154,21 +113,7 @@ function LivePrivateTasks({
     api.collections.list,
     isAuthenticated && !denied ? { refresh } : "skip",
   );
-  const createCollection = useMutation(api.collections.create);
-  const renameCollection = useMutation(api.collections.rename);
-  const syncOwner = useAction(api.collections.syncOwner);
-  const [ownerInfoError, setOwnerInfoError] = useState<string>();
-  async function refreshOwnerInfo() {
-    setOwnerInfoError(undefined);
-    try {
-      await syncOwner({});
-    } catch {
-      setOwnerInfoError("Could not load the Owner's email. Try again when connected.");
-    }
-  }
-  useEffect(() => {
-    if (isAuthenticated && connected && !denied) void refreshOwnerInfo();
-  }, [isAuthenticated, connected, denied, syncOwner]);
+  useCollectionOwnerInfo(isAuthenticated && connected && !denied);
   const provision = useMutation(api.privateTasks.provision);
   const create = useMutation(api.privateTasks.create);
   const edit = useMutation(api.privateTasks.edit);
@@ -214,8 +159,8 @@ function LivePrivateTasks({
     !tasks.isLoading &&
     !(showCompleted && completed.isLoading) &&
     (!editingTaskId || editedTask !== undefined);
-  async function command(
-    run: () => Promise<unknown>,
+  async function command<T>(
+    run: () => Promise<T>,
     stateAction?: "restore" | "complete" | "archive",
   ) {
     // Recheck at the event boundary. Never enqueue a new command while offline.
@@ -223,7 +168,7 @@ function LivePrivateTasks({
       throw new Error("Tasks are disconnected.");
     setCommandError(undefined);
     try {
-      await run();
+      return await run();
     } catch (error) {
       if (isTaskAccessError(error)) setDenied(true);
       else if (stateAction) setCommandError(taskActionError(error, stateAction));
@@ -274,25 +219,7 @@ function LivePrivateTasks({
     <TaskView
       key={error ? "denied" : "authorized"}
       controls={controls}
-      collections={
-        !error && collections
-          ? {
-              choices: collections,
-              ownerInfoError,
-              retryOwnerInfo: () => {
-                if (ready) void refreshOwnerInfo();
-              },
-              create: async (name) => {
-                await command(() => createCollection({ name }));
-              },
-              rename: async (id, name) => {
-                await command(() =>
-                  renameCollection({ collectionId: id as Id<"collections">, name }),
-                );
-              },
-            }
-          : undefined
-      }
+      collections={error ? undefined : collections}
       actionNotice={error ? undefined : commandError}
       changesDisabled={!ready}
       editedTask={editedTask}
@@ -389,28 +316,7 @@ function usePrivateTaskList(
   };
 }
 
-class TaskReadBoundary extends Component<{
-  children: ReactNode;
-  fallback: (accessDenied: boolean) => ReactNode;
-}> {
-  state = { failed: false, accessDenied: false };
-
-  static getDerivedStateFromError(error: unknown) {
-    return { failed: true, accessDenied: isTaskAccessError(error) };
-  }
-
-  render() {
-    return this.state.failed ? this.props.fallback(this.state.accessDenied) : this.props.children;
-  }
-}
-
 function requireRevision(revision?: number): number {
   if (revision === undefined) throw new Error("Refresh Tasks before changing this Task.");
   return revision;
-}
-
-function isTaskAccessError(error: unknown): boolean {
-  const reason =
-    error instanceof ConvexError ? error.data : error instanceof Error ? error.message : "";
-  return reason === "Sign in to access Tasks." || reason === "Task access denied.";
 }

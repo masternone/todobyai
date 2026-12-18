@@ -148,7 +148,7 @@ export const list = query({
     ctx,
     { paginationOpts, state = "Active", sort = "Newest", filter = "All", today = "", undated },
   ) => {
-    const collections = await accessibleCollections(ctx, await requireIdentity(ctx));
+    const { collections } = await accessibleCollections(ctx, await requireIdentity(ctx));
     if (!collections.length) return emptyPage;
     const orderBy = state === "Completed" ? "Recently Modified" : sort;
     if (undated && (orderBy !== "By Due Date" || filter !== "All")) return emptyPage;

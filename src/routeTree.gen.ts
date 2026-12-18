@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CollectionsRouteImport } from './routes/collections'
 import { Route as TaskRouteImport } from './routes/task'
 import { Route as TaskIndexRouteImport } from './routes/task.index'
 import { Route as TaskArchiveRouteImport } from './routes/task.archive'
@@ -17,6 +18,11 @@ import { Route as TaskArchiveRouteImport } from './routes/task.archive'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CollectionsRoute = CollectionsRouteImport.update({
+  id: '/collections',
+  path: '/collections',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TaskRoute = TaskRouteImport.update({
@@ -37,32 +43,36 @@ const TaskArchiveRoute = TaskArchiveRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/collections': typeof CollectionsRoute
   '/task': typeof TaskRouteWithChildren
   '/task/archive': typeof TaskArchiveRoute
   '/task/': typeof TaskIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/collections': typeof CollectionsRoute
   '/task/archive': typeof TaskArchiveRoute
   '/task': typeof TaskIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/collections': typeof CollectionsRoute
   '/task': typeof TaskRouteWithChildren
   '/task/archive': typeof TaskArchiveRoute
   '/task/': typeof TaskIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/task' | '/task/archive' | '/task/'
+  fullPaths: '/' | '/collections' | '/task' | '/task/archive' | '/task/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/task/archive' | '/task'
-  id: '__root__' | '/' | '/task' | '/task/archive' | '/task/'
+  to: '/' | '/collections' | '/task/archive' | '/task'
+  id: '__root__' | '/' | '/collections' | '/task' | '/task/archive' | '/task/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CollectionsRoute: typeof CollectionsRoute
   TaskRoute: typeof TaskRouteWithChildren
 }
 
@@ -73,6 +83,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/collections': {
+      id: '/collections'
+      path: '/collections'
+      fullPath: '/collections'
+      preLoaderRoute: typeof CollectionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/task': {
@@ -113,6 +130,7 @@ const TaskRouteWithChildren = TaskRoute._addFileChildren(TaskRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CollectionsRoute: CollectionsRoute,
   TaskRoute: TaskRouteWithChildren,
 }
 export const routeTree = rootRouteImport

@@ -218,7 +218,7 @@
     "typographyMeta": {
       "headline": {
         "displayName": "Headline",
-        "purpose": "Route titles such as Main View and Archived View."
+        "purpose": "Route titles for Manage Collections, Tasks, and Archive."
       },
       "title": {
         "displayName": "Title",
@@ -238,6 +238,11 @@
         "name": "dialog-lift",
         "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
         "purpose": "Clarifies modal depth against the dimmed slate backdrop."
+      },
+      {
+        "name": "toast-shadow",
+        "value": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+        "purpose": "Distinguishes a floating toast from the page or modal backdrop."
       }
     ],
     "motion": [
@@ -320,8 +325,8 @@
       "name": "Navigation Group",
       "kind": "nav",
       "refersTo": "button-primary",
-      "description": "Small route switcher that reuses button states for active and inactive views.",
-      "html": "<nav class=\"ds-nav\" aria-label=\"Task views\"><a class=\"ds-nav-active\" href=\"#\" aria-current=\"page\">Tasks</a><a class=\"ds-nav-link\" href=\"#\">Archive</a></nav>",
+      "description": "Route links for Manage Collections, Tasks, and Archive with a single active link.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Task views\"><a class=\"ds-nav-link\" href=\"/collections\">Manage Collections</a><a class=\"ds-nav-active\" href=\"/task\" aria-current=\"page\">Tasks</a><a class=\"ds-nav-link\" href=\"/task/archive\">Archive</a></nav>",
       "css": ".ds-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 600 14px/1.4286 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif; } .ds-nav a { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; border-radius: 6px; padding: 0 12px; text-decoration: none; transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; } .ds-nav-active { border: 1px solid var(--color-accent); background: var(--color-accent); color: var(--color-surface); } .ds-nav-active:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); } .ds-nav-link { border: 1px solid var(--color-control-rule); background: var(--color-surface); color: var(--color-ink); } .ds-nav-link:hover { background: var(--color-app-canvas); } .ds-nav a:focus-visible { outline: 2px solid var(--color-accent-hover); outline-offset: 2px; }"
     }
   ],
@@ -353,7 +358,7 @@
       },
       {
         "name": "The Flat Until Interrupted Rule",
-        "body": "Surfaces are flat at rest. If a shadow appears, the user should understand that something has interrupted the main workflow.",
+        "body": "Surfaces are flat at rest. A shadow marks a floating control, dialog, or notification.",
         "section": "elevation"
       }
     ],
